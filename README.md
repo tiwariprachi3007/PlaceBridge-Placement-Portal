@@ -61,7 +61,7 @@ Developed as an Object-Oriented Programming (OOP) project, PlaceBridge provides 
 ### 👥 1. Role-Based Access Control (4 Roles)
 - **Placement Office (Admin)**: Approve recruiter drives, verify student credentials, publish institute-wide announcements, audit security logs, and export placement reports.
 - **Department Coordinator**: Filter and review candidates within their assigned branch, monitor academic compliance, and issue branch-specific notices.
-- **Corporate Recruiter**: Create drive listings with customized eligibility criteria (CGPA, backlogs, branch, CTC brackets), manage selection rounds, score candidates, and export shortlists.
+- **Corporate Recruiter**: Create drive listings with customized eligibility criteria (CGPA, backlogs, branch, CTC brackets), browse and filter the talent pool, manage selection rounds, score candidates, and export shortlists or a recruitment-funnel CSV report.
 - **Student**: Explore eligible drives, track application status across rounds, manage profile records, and accept/decline placement offers.
 
 ### 🎯 2. Intelligent Drive & Placement Management

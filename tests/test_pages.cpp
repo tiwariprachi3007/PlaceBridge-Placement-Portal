@@ -226,6 +226,25 @@ private slots:
         QVERIFY(descendants(suite.data()) > 40);
         auto *roster = suite->findChild<QTableWidget *>();
         QVERIFY(roster);
+        QVERIFY(suite->findChild<QWidget *>("talentPoolRoster"));
+        QVERIFY(suite->findChild<QWidget *>("candidateSourcingFilters"));
+        QVERIFY(suite->findChild<QWidget *>("recruiterAnalytics"));
+        QVERIFY(suite->findChild<QComboBox *>("recruiterRoleFilter"));
+
+        int expectedApplicants = 0;
+        for (const Application &application : store.applications())
+            if (application.company == "Accenture") ++expectedApplicants;
+        auto *appliedCount = suite->findChild<QLabel *>("recruiterFunnelAppliedCount");
+        QVERIFY(appliedCount);
+        QCOMPARE(appliedCount->text(), QString("%1 / %1").arg(expectedApplicants));
+        QVERIFY(suite->findChild<QProgressBar *>("recruiterFunnelOffer"));
+
+        suite->focusSection("Analytics & Reports");
+        QCoreApplication::processEvents();
+        const int analyticsPosition = suite->verticalScrollBar()->value();
+        suite->focusSection("Candidate Sourcing");
+        QCoreApplication::processEvents();
+        QVERIFY(suite->verticalScrollBar()->value() >= analyticsPosition);
 
         QScopedPointer<CalendarPage> calendar(new CalendarPage(ctx));
         realize(calendar.data());

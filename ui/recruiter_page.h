@@ -31,6 +31,22 @@ public:
         build();
     }
 
+    void focusSection(const QString &section) {
+        QString targetName;
+        if (section == "Talent Pool") targetName = "talentPoolRoster";
+        else if (section == "Candidate Sourcing") targetName = "candidateSourcingFilters";
+        else if (section == "Analytics & Reports") targetName = "recruiterAnalytics";
+        else return;
+
+        QWidget *target = findChild<QWidget *>(targetName);
+        if (!target) return;
+        verticalScrollBar()->setValue(target->mapTo(body, QPoint(0, 0)).y());
+        if (section == "Candidate Sourcing") {
+            if (auto *roleFilter = findChild<QComboBox *>("recruiterRoleFilter"))
+                roleFilter->setFocus(Qt::ShortcutFocusReason);
+        }
+    }
+
 protected:
     void resizeEvent(QResizeEvent *event) override {
         Theme::Page::resizeEvent(event);
@@ -133,6 +149,7 @@ private:
         stats->addWidget(kpiCard(QString::number(offers), "Offers Extended", "Letters issued",
                                  QString("%1 accepted").arg(acceptedOffers), "success"));
         lay->addWidget(stats);
+        lay->addWidget(pipelineAnalyticsCard());
 
         // Filter chip bar + role & branch selectors
         auto *filterBar = new QHBoxLayout;
@@ -147,6 +164,7 @@ private:
             QObject::connect(chip, &QPushButton::clicked, this, [this, f]() { filter = f; refreshRoster(); });
         }
         auto *driveSelector = new QComboBox;
+        driveSelector->setObjectName("recruiterRoleFilter");
         driveSelector->addItem("All Roles", QString());
         for (const QString &roleName : companyRoles) driveSelector->addItem(roleName, roleName);
         if (!companyRoles.isEmpty()) driveSelector->setCurrentIndex(1);
@@ -171,7 +189,10 @@ private:
         filterBar->addStretch(1);
         filterSummaryLabel = Theme::label("", "muted");
         filterBar->addWidget(filterSummaryLabel);
-        lay->addLayout(filterBar);
+        auto *filterWidget = new QWidget;
+        filterWidget->setObjectName("candidateSourcingFilters");
+        filterWidget->setLayout(filterBar);
+        lay->addWidget(filterWidget);
 
         // 2-Column Main Workspace (Left: Roster + Kanban + Comparison | Right: Interview Schedule + Drive Details + Mini Calendar)
         mainColumns = new QBoxLayout(QBoxLayout::LeftToRight);
@@ -198,6 +219,69 @@ private:
 
         refreshRoster();
         lay->addStretch();
+    }
+
+    struct FunnelMetrics {
+        int applied = 0;
+        int shortlisted = 0;
+        int interviewed = 0;
+        int offers = 0;
+    };
+
+    FunnelMetrics funnelMetrics() const {
+        FunnelMetrics metrics;
+        for (const Application &application : ctx.store->applications()) {
+            if (application.company != company) continue;
+            ++metrics.applied;
+            if (application.stage() >= 1) ++metrics.shortlisted;
+            if (application.stage() >= 2) ++metrics.interviewed;
+            if (application.stage() >= 3) ++metrics.offers;
+        }
+        return metrics;
+    }
+
+    QWidget *pipelineAnalyticsCard() {
+        const FunnelMetrics metrics = funnelMetrics();
+        const QStringList stages = { "Applied", "Shortlisted", "Interview", "Offer" };
+        const QVector<int> counts = { metrics.applied, metrics.shortlisted,
+                                      metrics.interviewed, metrics.offers };
+
+        auto *card = glassCard("recruiterAnalytics");
+        auto *layout = Theme::vbox(card, 18, 10);
+        auto *exportButton = Theme::button("Export pipeline CSV", "link");
+        connect(exportButton, &QPushButton::clicked, this, [this]() { exportPipeline(); });
+        layout->addWidget(Theme::sectionHead(
+            "Recruitment Funnel Analytics", "Applicants reaching each current selection stage.", exportButton));
+
+        for (int i = 0; i < stages.size(); ++i) {
+            const int percent = metrics.applied == 0 ? 0 : qRound(100.0 * counts[i] / metrics.applied);
+            auto *row = new QHBoxLayout;
+            row->setSpacing(10);
+            row->addWidget(Theme::label(stages[i], "muted"), 0);
+            auto *progress = Theme::bar(percent, "forest");
+            progress->setObjectName(QString("recruiterFunnel%1").arg(stages[i]));
+            progress->setAccessibleName(stages[i] + " applicants");
+            row->addWidget(progress, 1);
+            auto *count = Theme::label(QString("%1 / %2").arg(counts[i]).arg(metrics.applied), "value");
+            if (i == 0) count->setObjectName("recruiterFunnelAppliedCount");
+            row->addWidget(count, 0, Qt::AlignRight);
+            layout->addLayout(row);
+        }
+        return card;
+    }
+
+    void exportPipeline() {
+        const FunnelMetrics metrics = funnelMetrics();
+        const QStringList stages = { "Applied", "Shortlisted", "Interview", "Offer" };
+        const QVector<int> counts = { metrics.applied, metrics.shortlisted,
+                                      metrics.interviewed, metrics.offers };
+        QString csv = Theme::csvLine({ "Stage", "Applicants", "Conversion from applications" });
+        for (int i = 0; i < stages.size(); ++i) {
+            const int percent = metrics.applied == 0 ? 0 : qRound(100.0 * counts[i] / metrics.applied);
+            csv += Theme::csvLine({ stages[i], QString::number(counts[i]), QString("%1%").arg(percent) });
+        }
+        Theme::saveTextFile(this, "Export recruiter pipeline", "recruitment-pipeline.csv",
+                            "CSV files (*.csv)", csv);
     }
 
     void openPostDriveDialog() {
@@ -253,6 +337,7 @@ private:
                 QString("Filter: %1 candidate(s) match selected criteria, ranked by CGPA").arg(rows.size()));
 
         auto *rosterCard = glassCard();
+        rosterCard->setObjectName("talentPoolRoster");
         auto *rosterV = Theme::vbox(rosterCard, 18, 12);
         rosterV->addWidget(Theme::sectionHead("Candidate Roster",
             QString("%1 candidates match current screening filters").arg(rows.size())));

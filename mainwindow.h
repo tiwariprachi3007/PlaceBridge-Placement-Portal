@@ -273,17 +273,27 @@ private:
             connect(b, &QPushButton::clicked, this, [this, t]() { navigate(t); });
         }
         if (isRecruiterSession) {
-            auto addRecruiterQuick = [&](const QString &text, const QString &tip) {
+            auto addRecruiterQuick = [&](const QString &text, const QString &tip, const QString &section) {
                 auto *btn = Theme::button(text, "side");
                 btn->setMinimumHeight(34);
                 btn->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
                 btn->setToolTip(tip);
                 sideLayout->addWidget(btn);
-                connect(btn, &QPushButton::clicked, this, [this]() { navigate("Hiring Suite"); });
+                connect(btn, &QPushButton::clicked, this, [this, section]() {
+                    navigate("Hiring Suite");
+                    QTimer::singleShot(0, this, [this, section]() {
+                        if (!pages) return;
+                        const int suiteIndex = navTitles.indexOf("Hiring Suite");
+                        if (suiteIndex < 0) return;
+                        auto *suite = dynamic_cast<RecruiterPage *>(pages->widget(suiteIndex));
+                        if (suite) suite->focusSection(section);
+                    });
+                });
             };
-            addRecruiterQuick("Talent Pool", "Browse & filter eligible candidates");
-            addRecruiterQuick("Candidate Sourcing", "View shortlisted & top comparison candidates");
-            addRecruiterQuick("Analytics & Reports", "Review recruitment funnel metrics");
+            addRecruiterQuick("Talent Pool", "Browse & filter eligible candidates", "Talent Pool");
+            addRecruiterQuick("Candidate Sourcing", "Filter candidates by role, branch and score", "Candidate Sourcing");
+            addRecruiterQuick("Analytics & Reports", "Review and export recruitment funnel metrics",
+                              "Analytics & Reports");
         }
         sideLayout->addStretch();
 
