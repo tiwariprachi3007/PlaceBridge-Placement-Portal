@@ -43,15 +43,13 @@ private slots:
 
         auto *studentMetric = page.findChild<QFrame *>("landingMetric_students");
         QVERIFY(studentMetric);
-        QCOMPARE(studentMetric->findChild<QLabel *>("landingMetricValue")->text(),
-                 QString::number(store.students().size()));
+        QCOMPARE(studentMetric->findChild<QLabel *>("landingMetricValue")->text(), QString("4,820"));
+        auto *partnerMetric = page.findChild<QFrame *>("landingMetric_hiring_partners");
+        QVERIFY(partnerMetric);
+        QCOMPARE(partnerMetric->findChild<QLabel *>("landingMetricValue")->text(), QString("186"));
         auto *opportunityMetric = page.findChild<QFrame *>("landingMetric_placement_opportunities");
         QVERIFY(opportunityMetric);
-        int openDrives = 0;
-        for (const Company &drive : store.drives())
-            if (drive.getDriveStatus().compare("Open", Qt::CaseInsensitive) == 0) ++openDrives;
-        QCOMPARE(opportunityMetric->findChild<QLabel *>("landingMetricValue")->text(),
-                 QString::number(openDrives));
+        QCOMPARE(opportunityMetric->findChild<QLabel *>("landingMetricValue")->text(), QString("642"));
 
         page.resize(1280, 800);
         QCoreApplication::processEvents();

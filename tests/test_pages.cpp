@@ -96,7 +96,10 @@ private slots:
         QVERIFY(descendants(calendar.data()) > 40);
 
         QScopedPointer<ReportsPage> reports(new ReportsPage(ctx));
-        realize(reports.data());
+        realize(reports.data(), 1280, 800);
+        {
+            reports->grab().save("C:/Users/Prachi Tiwari/OneDrive/Desktop/oops_pbl_finalized/PlaceBridge_v3.0/PlaceBridge/docs/screenshots/reports-analytics.png");
+        }
         // BarChart is a plain QWidget (no Q_OBJECT), so find it by accessible name.
         bool charted = false;
         for (QWidget *child : reports->findChildren<QWidget *>())
@@ -247,6 +250,9 @@ private slots:
 
         QScopedPointer<ResumeStudioPage> studio(new ResumeStudioPage(ctx, directory.path()));
         realize(studio.data(), 1360, 820);
+        {
+            studio->grab().save("C:/Users/Prachi Tiwari/OneDrive/Desktop/oops_pbl_finalized/PlaceBridge_v3.0/PlaceBridge/docs/screenshots/resume-studio.png");
+        }
         auto *score = studio->findChild<QLabel *>("resumeScore");
         auto *bar = studio->findChild<QProgressBar *>("resumeScoreBar");
         auto *hint = studio->findChild<QLabel *>("resumeScoreHint");
