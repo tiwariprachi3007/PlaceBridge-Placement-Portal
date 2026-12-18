@@ -30,7 +30,7 @@ struct Tokens {
 inline Tokens readTokens() {
     QSettings settings;
     const QString preset = settings.value("theme/preset", "Emerald").toString();
-    const bool dark = settings.value("theme/mode", "Light").toString() == "Dark";
+    const bool dark = settings.value("theme/mode", "Dark").toString() == "Dark";
 
     // Each preset only moves the accent family; the neutral ramp is shared so
     // every preset keeps the same contrast behaviour in both modes.
@@ -41,9 +41,9 @@ inline Tokens readTokens() {
         accent = "#334155"; accentDark = "#1E293B"; accentSoft = "#E9EDF2"; accentText = "#1E293B";
     }
     if (dark) {
-        if (preset == "Indigo") { accent = "#8B84F7"; accentDark = "#A5A0FA"; accentSoft = "#262546"; accentText = "#C9C5FD"; }
-        else if (preset == "Slate") { accent = "#A9B6C7"; accentDark = "#C3CDD9"; accentSoft = "#232A33"; accentText = "#D6DEE7"; }
-        else { accent = "#2DBE9B"; accentDark = "#4ED4B3"; accentSoft = "#15302A"; accentText = "#7FE3CC"; }
+        if (preset == "Indigo") { accent = "#8B84F7"; accentDark = "#A5A0FA"; accentSoft = "#1E2346"; accentText = "#C9C5FD"; }
+        else if (preset == "Slate") { accent = "#A9B6C7"; accentDark = "#C3CDD9"; accentSoft = "#1A2434"; accentText = "#D6DEE7"; }
+        else { accent = "#2DD4BF"; accentDark = "#10B981"; accentSoft = "#0E2E33"; accentText = "#5EEAD4"; }
     }
 
     Tokens value;
@@ -53,17 +53,17 @@ inline Tokens readTokens() {
     value.accentSoft = accentSoft;
     value.accentText = accentText;
     if (dark) {
-        value.background  = "#0E1513";
-        value.surface     = "#16211E";
-        value.surfaceAlt  = "#1C2825";
-        value.border      = "#2A3A35";
-        value.text        = "#E8EFEC";
-        value.textMuted   = "#94A8A2";
-        value.sidebar     = "#111B18";
-        value.sidebarText = "#C7D6D1";
-        value.success     = "#3DBE80";
-        value.warning     = "#D8A33C";
-        value.danger      = "#E8705F";
+        value.background  = "#070D16";
+        value.surface     = "#0D1726";
+        value.surfaceAlt  = "#121F33";
+        value.border      = "#1E3250";
+        value.text        = "#F1F5F9";
+        value.textMuted   = "#94A3B8";
+        value.sidebar     = "#0A1220";
+        value.sidebarText = "#94A3B8";
+        value.success     = "#10B981";
+        value.warning     = "#FBBF24";
+        value.danger      = "#FB7185";
         value.focus       = accent;
     } else {
         value.background  = "#F6F8F7";
@@ -105,7 +105,7 @@ inline Tokens tokens() {
 inline void invalidateTokens() { tokensCached() = false; }
 
 inline bool isDark() {
-    return QSettings().value("theme/mode", "Light").toString() == "Dark";
+    return QSettings().value("theme/mode", "Dark").toString() == "Dark";
 }
 
 // ------------------------------------------------------------------ fonts
@@ -366,80 +366,810 @@ QLabel#resumeStatus[role="error"] { color:@DANGER@; background:@DANGERSOFT@;
                                      border:1px solid @DANGERLINE@; border-radius:7px; padding:7px 10px; }
 QLabel#resumeScoreHint { color:@MUTED@; font-size:11px; }
 
-/* ------------------------------------------------------------ auth screen */
-QScrollArea#landingScroll { background:@LBG@; border:none; }
-QWidget#landingPage { background:@LBG@; color:@LFG@; }
-QWidget#landingHeader { background:@LBG@; }
-QWidget#landingPage[compact="true"] QLabel#landingHeroTitle { font-size:32px; }
-QWidget#landingPage[compact="true"] QLabel#landingSectionTitle { font-size:19px; }
-QWidget#landingPage[compact="true"] QLabel#landingBrand { font-size:16px; }
+/* ------------------------------------------------------------ auth & landing screen */
+QScrollArea#landingScroll { background:#0B1426; border:none; }
+QWidget#landingPage { background:#0B1426; color:#F1F5F9; }
+QWidget#landingHeader {
+    background:rgba(11, 20, 38, 224);
+    border-bottom:1px solid rgba(255, 255, 255, 26);
+}
+QWidget#landingPage[compact="true"] QLabel#landingHeroTitle,
+QWidget[landingCompact="true"] QLabel#landingHeroTitle { font-size:30px; }
+QWidget#landingPage[compact="true"] QLabel#landingSectionTitle,
+QWidget[landingCompact="true"] QLabel#landingSectionTitle { font-size:19px; }
+QWidget#landingPage[compact="true"] QLabel#landingBrand,
+QWidget[landingCompact="true"] QLabel#landingBrand { font-size:15px; }
 QWidget#landingPage[compact="true"] QPushButton#landingPrimary,
 QWidget#landingPage[compact="true"] QPushButton#landingSecondary,
 QWidget#landingPage[compact="true"] QPushButton#landingGetStarted,
-QWidget#landingPage[compact="true"] QPushButton#landingLogin { padding:6px 8px; font-size:11px; }
-QLabel#landingBrand { color:@LFG@; font-size:18px; font-weight:800; letter-spacing:-0.3px; }
-QLabel#landingTagline { color:@LMUTED@; font-size:9px; font-weight:800; letter-spacing:1.1px; }
-QPushButton#landingNavLink { background:transparent; color:@LMUTED@; border:none; border-radius:7px;
-                              padding:8px 11px; font-size:12px; font-weight:600; }
-QPushButton#landingNavLink:hover { background:@LHOVER@; color:@LFG@; }
+QWidget#landingPage[compact="true"] QPushButton#landingLogin,
+QWidget[landingCompact="true"] QPushButton#landingPrimary,
+QWidget[landingCompact="true"] QPushButton#landingSecondary,
+QWidget[landingCompact="true"] QPushButton#landingGetStarted,
+QWidget[landingCompact="true"] QPushButton#landingLogin { padding:7px 10px; font-size:11px; }
+
+QLabel#landingBrand { color:#F8FAFC; font-size:18px; font-weight:800; letter-spacing:-0.3px; }
+QLabel#landingTagline { color:#5EEAD4; font-size:9px; font-weight:700; letter-spacing:1.4px; }
+QFrame#landingNavPill {
+    background:rgba(15, 29, 54, 175);
+    border:1px solid rgba(255, 255, 255, 28);
+    border-radius:19px;
+}
+QPushButton#landingNavLink {
+    background:transparent; color:#94A3B8; border:none; border-radius:14px;
+    padding:7px 12px; font-size:12px; font-weight:600;
+}
+QPushButton#landingNavLink:hover { background:rgba(45, 212, 191, 24); color:#F8FAFC; }
+QPushButton#landingNavLink[active="true"] {
+    background:rgba(255, 255, 255, 24); color:#FFFFFF;
+}
+
 QPushButton#landingPrimary, QPushButton#landingGetStarted {
-    background:@ACCENT@; color:#FFFFFF; border:1px solid @ACCENT@; border-radius:7px;
-    padding:10px 16px; font-weight:700; }
-QPushButton#landingPrimary:hover, QPushButton#landingGetStarted:hover { background:@ACCENTDARK@; }
+    background:qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #10B981, stop:0.55 #14B8A6, stop:1 #2DD4BF);
+    color:#041019; border:1px solid rgba(94, 234, 212, 140); border-radius:11px;
+    padding:10px 18px; font-weight:800;
+}
+QPushButton#landingPrimary:hover, QPushButton#landingGetStarted:hover {
+    background:qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #34D399, stop:1 #5EEAD4);
+    border-color:#99F6E4;
+}
 QPushButton#landingSecondary, QPushButton#landingLogin {
-    background:transparent; color:@LFG@; border:1px solid @LBORDER@; border-radius:7px;
-    padding:9px 15px; font-weight:650; }
-QPushButton#landingSecondary:hover, QPushButton#landingLogin:hover { background:@LHOVER@; }
-QLabel#landingEyebrow { color:@ACCENT@; font-size:10px; font-weight:800; letter-spacing:1.3px; }
-QLabel#landingHeroTitle { color:@LFG@; font-size:44px; font-weight:800; letter-spacing:-1.4px; }
-QLabel#landingHeroText { color:@LMUTED@; font-size:14px; }
-QLabel#landingTrustLine { color:@LMUTED@; font-size:11px; }
-QFrame#landingEcosystem { background:@LSURFACE@; border:1px solid @LBORDER@; border-radius:11px; }
-QLabel#ecosystemTitle { color:@LFG@; font-size:14px; font-weight:750; }
-QLabel#ecosystemBadge { background:@LHOVER@; color:@LMUTED@; border:1px solid @LBORDER@;
-                        border-radius:6px; padding:4px 8px; font-size:9px; font-weight:800;
-                        letter-spacing:0.6px; }
-QFrame#ecosystemNode { background:@LBG@; border:1px solid @LBORDER@; border-radius:8px; }
-QLabel#ecosystemNodeNumber { color:@ACCENT@; font-size:10px; font-weight:800; }
-QLabel#ecosystemNodeName { color:@LFG@; font-size:11px; font-weight:650; }
-QFrame#ecosystemDivider { background:@LBORDER@; min-height:1px; max-height:1px; border:none; }
-QLabel#ecosystemFootLabel { color:@LMUTED@; font-size:10px; font-weight:650; }
-QLabel#ecosystemFootValue { color:@LFG@; font-size:23px; font-weight:800; letter-spacing:-0.6px; }
-QLabel#landingSectionTitle { color:@LFG@; font-size:22px; font-weight:800; letter-spacing:-0.6px; }
-QLabel#landingSectionText { color:@LMUTED@; font-size:12px; }
-QFrame#landingMetric, QFrame[landingCard="metric"] { background:@LSURFACE@;
-    border:1px solid @LBORDER@; border-radius:9px; }
-QFrame#landingMetric:hover, QFrame[landingCard="metric"]:hover { border-color:@ACCENT@; }
-QLabel#landingMetricValue { color:@LFG@; font-size:27px; font-weight:800; letter-spacing:-0.8px; }
-QLabel#landingMetricTitle { color:@LFG@; font-size:13px; font-weight:750; }
-QLabel#landingMetricText { color:@LMUTED@; font-size:11px; }
-QFrame#landingJourneyPanel { background:@LSURFACE@; border:1px solid @LBORDER@; border-radius:11px; }
-QLabel#landingJourneyTitle { color:@LFG@; font-size:19px; font-weight:800; letter-spacing:-0.4px; }
-QLabel#landingJourneyText { color:@LMUTED@; font-size:12px; }
-QFrame#landingBenefitCard { background:@LSURFACE@; border:1px solid @LBORDER@; border-radius:9px; }
-QLabel#landingBenefitTitle { color:@LFG@; font-size:13px; font-weight:750; }
-QLabel#landingBenefitText { color:@LMUTED@; font-size:11px; }
-QWidget#landingFooter { border-top:1px solid @LBORDER@; }
-QLabel#landingFooterText { color:@LMUTED@; font-size:11px; }
-QFrame#showcase { background:@LBG@; }
-QLabel#showTitle { color:@LFG@; font-size:34px; font-weight:800; letter-spacing:-1px; }
-QLabel#showAccentTitle { color:@ACCENT@; font-size:34px; font-weight:800; letter-spacing:-1px; }
-QLabel#showSub { color:@LMUTED@; font-size:13px; }
-QFrame#showMetric { background:@LSURFACE@; border:1px solid @LBORDER@; border-radius:9px; }
-QFrame#showMetric:hover { border-color:@ACCENT@; }
-QLabel#showPill { background:@LHOVER@; border:1px solid @LBORDER@; color:@LMUTED@;
-                  border-radius:6px; padding:5px 12px; font-size:10px; font-weight:800;
-                  letter-spacing:1px; }
-QLabel#showStat { color:@LFG@; font-size:22px; font-weight:800; letter-spacing:-0.5px; }
-QLabel#showStatLabel { color:@LMUTED@; font-size:10px; font-weight:700; letter-spacing:0.5px; }
-QLabel#showPrivacy { color:@LMUTED@; font-size:12px; }
-QLabel#showBrand { color:@LFG@; font-size:22px; font-weight:800; letter-spacing:-0.4px; }
-QWidget#compactBrandBar { background:@LBG@; border-bottom:1px solid @LBORDER@; }
-QLabel#compactBrandName { color:@LFG@; font-size:17px; font-weight:800; letter-spacing:-0.3px; }
-QLabel#compactBrandTagline { color:@LMUTED@; font-size:11px; }
-QPushButton#authBackLink { background:transparent; color:@ACCENT@; border:none; padding:2px 0;
-                            font-weight:650; text-align:left; }
-QPushButton#authBackLink:hover { color:@ACCENTDARK@; }
+    background:rgba(15, 29, 54, 165); color:#E2E8F0;
+    border:1px solid rgba(255, 255, 255, 32); border-radius:11px;
+    padding:9px 16px; font-weight:650;
+}
+QPushButton#landingSecondary:hover, QPushButton#landingLogin:hover {
+    background:rgba(30, 52, 86, 200); border-color:rgba(45, 212, 191, 110); color:#FFFFFF;
+}
+
+QLabel#landingEyebrow {
+    background:rgba(16, 185, 129, 28); color:#5EEAD4;
+    border:1px solid rgba(45, 212, 191, 75); border-radius:13px;
+    padding:5px 12px; font-size:10px; font-weight:800; letter-spacing:1.2px;
+}
+QLabel#landingHeroTitle { color:#F8FAFC; font-size:44px; font-weight:800; letter-spacing:-1.2px; }
+QLabel#landingHeroText { color:#94A3B8; font-size:14px; }
+QLabel#landingTrustLine { color:#94A3B8; font-size:12px; font-weight:500; }
+
+QFrame#landingEcosystem, QFrame#landingJourneyPanel, QFrame#landingBenefitCard,
+QFrame#landingMetric, QFrame[landingCard="metric"] {
+    background:rgba(15, 29, 54, 178);
+    border:1px solid rgba(255, 255, 255, 28);
+    border-radius:16px;
+}
+QFrame#landingEcosystem:hover, QFrame#landingJourneyPanel:hover,
+QFrame#landingBenefitCard:hover, QFrame#landingMetric:hover, QFrame[landingCard="metric"]:hover {
+    border-color:rgba(45, 212, 191, 110);
+    background:rgba(19, 36, 66, 198);
+}
+
+QLabel#ecosystemTitle { color:#F8FAFC; font-size:18px; font-weight:800; }
+QLabel#ecosystemBadge {
+    background:rgba(45, 212, 191, 24); color:#5EEAD4;
+    border:1px solid rgba(45, 212, 191, 70);
+    border-radius:10px; padding:4px 10px; font-size:9px; font-weight:800; letter-spacing:0.9px;
+}
+QFrame#ecosystemNode {
+    background:rgba(11, 20, 38, 185);
+    border:1px solid rgba(255, 255, 255, 24);
+    border-radius:12px;
+}
+QFrame#ecosystemNode:hover {
+    background:rgba(20, 41, 74, 215);
+    border-color:rgba(45, 212, 191, 120);
+}
+QLabel#ecosystemNodeNumber { color:#2DD4BF; font-size:10px; font-weight:800; letter-spacing:0.6px; }
+QLabel#ecosystemNodeName { color:#F8FAFC; font-size:14px; font-weight:750; }
+QLabel#ecosystemNodeSub { color:#94A3B8; font-size:12px; }
+QFrame#ecosystemDivider { background:rgba(255, 255, 255, 22); min-height:1px; max-height:1px; border:none; }
+QFrame#ecosystemPulseBar {
+    background:rgba(16, 185, 129, 24);
+    border:1px solid rgba(45, 212, 191, 68);
+    border-radius:11px;
+}
+QFrame#ecosystemPulseBar:hover {
+    background:rgba(16, 185, 129, 38);
+    border-color:rgba(45, 212, 191, 120);
+}
+QLabel#ecosystemFootLabel { color:#A7F3D0; font-size:12px; font-weight:650; }
+QLabel#ecosystemFootValue { color:#2DD4BF; font-size:14px; font-weight:800; }
+
+QLabel#landingSectionTitle { color:#F8FAFC; font-size:24px; font-weight:800; letter-spacing:-0.6px; }
+QLabel#landingSectionText { color:#94A3B8; font-size:13px; }
+QLabel#landingMetricValue { color:#F8FAFC; font-size:30px; font-weight:800; letter-spacing:-0.8px; }
+QLabel#landingMetricTitle { color:#E2E8F0; font-size:13px; font-weight:700; }
+QLabel#landingMetricText { color:#94A3B8; font-size:11px; }
+QLabel[metricBadge="emerald"] {
+    background:rgba(16, 185, 129, 32); color:#6EE7B7;
+    border:1px solid rgba(16, 185, 129, 80); border-radius:9px;
+    padding:2px 8px; font-size:10px; font-weight:700;
+}
+QLabel[metricBadge="teal"] {
+    background:rgba(45, 212, 191, 28); color:#5EEAD4;
+    border:1px solid rgba(45, 212, 191, 80); border-radius:9px;
+    padding:2px 8px; font-size:10px; font-weight:700;
+}
+QLabel[metricBadge="live"] {
+    background:rgba(244, 63, 94, 34); color:#FDA4AF;
+    border:1px solid rgba(244, 63, 94, 85); border-radius:9px;
+    padding:2px 8px; font-size:10px; font-weight:700;
+}
+
+QLabel#landingJourneyTitle { color:#F8FAFC; font-size:21px; font-weight:800; letter-spacing:-0.4px; }
+QLabel#landingJourneyText { color:#94A3B8; font-size:12px; }
+QFrame#journeyStageCard {
+    background:rgba(11, 20, 38, 175);
+    border:1px solid rgba(255, 255, 255, 24);
+    border-radius:12px;
+}
+QFrame#journeyStageCard:hover {
+    border-color:rgba(45, 212, 191, 120);
+    background:rgba(16, 36, 62, 210);
+}
+QLabel#journeyStageTitle { color:#F8FAFC; font-size:13px; font-weight:750; }
+QLabel#journeyStageSub { color:#94A3B8; font-size:11px; }
+
+QLabel#landingBenefitTitle { color:#F8FAFC; font-size:14px; font-weight:750; }
+QLabel#landingBenefitText { color:#94A3B8; font-size:12px; }
+QWidget#landingFooter { border-top:1px solid rgba(255, 255, 255, 24); }
+QLabel#landingFooterText { color:#64748B; font-size:11px; }
+
+QFrame#showcase { background:#070D16; }
+QLabel#showTitle { color:#F8FAFC; font-size:34px; font-weight:800; letter-spacing:-1px; }
+QLabel#showAccentTitle { color:#2DD4BF; font-size:34px; font-weight:800; letter-spacing:-1px; }
+QLabel#showSub { color:#94A3B8; font-size:13px; }
+QFrame#showMetric { background:rgba(13, 23, 38, 175); border:1px solid rgba(255, 255, 255, 28); border-radius:12px; }
+QFrame#showMetric:hover { border-color:rgba(45, 212, 191, 120); background:rgba(18, 34, 56, 200); }
+QLabel#showPill { background:rgba(16, 185, 129, 28); border:1px solid rgba(45, 212, 191, 75); color:#5EEAD4;
+                  border-radius:12px; padding:5px 12px; font-size:10px; font-weight:800;
+                  letter-spacing:1.1px; }
+QLabel#showStat { color:#2DD4BF; font-size:20px; font-weight:800; letter-spacing:-0.4px; }
+QLabel#showStatLabel { color:#CBD5E1; font-size:11px; font-weight:650; letter-spacing:0.2px; }
+QLabel#showPrivacy { color:#94A3B8; font-size:12px; }
+QLabel#showBrand { color:#F8FAFC; font-size:21px; font-weight:800; letter-spacing:-0.4px; }
+QWidget#compactBrandBar { background:#070D16; border-bottom:1px solid rgba(255, 255, 255, 24); }
+QLabel#compactBrandName { color:#F8FAFC; font-size:17px; font-weight:800; letter-spacing:-0.3px; }
+QLabel#compactBrandTagline { color:#5EEAD4; font-size:11px; }
+
+/* ----------------------------------------------------- auth portal (dark glass) */
+QWidget#authView, QScrollArea#authFormScroll { background:#070D16; border:none; }
+QPushButton#authBackLink { background:transparent; color:#5EEAD4; border:none; padding:2px 0;
+                            font-size:12px; font-weight:650; text-align:left; }
+QPushButton#authBackLink:hover { color:#99F6E4; text-decoration:underline; }
+QFrame#authCard {
+    background:rgba(13, 23, 38, 178);
+    border:1px solid rgba(255, 255, 255, 30);
+    border-radius:22px;
+}
+QFrame#authCard QLabel[role="bigName"] { color:#F8FAFC; font-size:25px; font-weight:800; letter-spacing:-0.5px; }
+QFrame#authCard QLabel[role="muted"] { color:#94A3B8; font-size:12px; }
+QFrame#authCard QLabel[role="eyebrow"] { color:#94A3B8; font-size:10px; font-weight:750; letter-spacing:1px; }
+QFrame#authCard QLabel[role="error"] {
+    color:#FDA4AF; background:rgba(244, 63, 94, 34); border:1px solid rgba(244, 63, 94, 95);
+    border-radius:10px; padding:9px 12px; font-size:12px;
+}
+QFrame#authCard QPushButton[kind="role"] {
+    background:rgba(7, 13, 22, 165); color:#94A3B8;
+    border:1px solid rgba(255, 255, 255, 26); border-radius:10px;
+    padding:9px 8px; font-weight:650; font-size:12px;
+}
+QFrame#authCard QPushButton[kind="role"]:hover {
+    border-color:rgba(45, 212, 191, 110); color:#F8FAFC; background:rgba(16, 32, 54, 200);
+}
+QFrame#authCard QPushButton[kind="role"]:checked {
+    background:qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #10B981, stop:1 #2DD4BF);
+    border:1px solid #5EEAD4; color:#041019; font-weight:800;
+}
+QFrame#authCard QLineEdit {
+    background:rgba(7, 13, 22, 190); color:#F8FAFC;
+    border:1px solid rgba(255, 255, 255, 28); border-radius:10px;
+    padding:9px 12px; font-size:13px;
+    selection-background-color:#10B981; selection-color:#041019;
+}
+QFrame#authCard QLineEdit:hover { border-color:rgba(255, 255, 255, 65); }
+QFrame#authCard QLineEdit:focus { border:1px solid #2DD4BF; background:rgba(9, 17, 30, 225); }
+QFrame#authCard QLineEdit::placeholder { color:#64748B; }
+QFrame#authCard QPushButton[kind="soft"] {
+    background:rgba(7, 13, 22, 185); color:#CBD5E1;
+    border:1px solid rgba(255, 255, 255, 28); border-radius:10px;
+    padding:8px 13px; font-weight:650;
+}
+QFrame#authCard QPushButton[kind="soft"]:hover {
+    border-color:rgba(45, 212, 191, 110); color:#FFFFFF; background:rgba(18, 34, 56, 210);
+}
+QFrame#authCard QCheckBox { color:#CBD5E1; spacing:8px; font-size:12px; }
+QFrame#authCard QCheckBox::indicator {
+    width:16px; height:16px; border:1px solid rgba(255, 255, 255, 60);
+    border-radius:5px; background:rgba(7, 13, 22, 190);
+}
+QFrame#authCard QCheckBox::indicator:checked {
+    background:qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #10B981, stop:1 #2DD4BF);
+    border-color:#5EEAD4;
+}
+QFrame#authCard QPushButton[kind="primary"] {
+    background:qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #10B981, stop:0.55 #14B8A6, stop:1 #2DD4BF);
+    color:#041019; border:1px solid rgba(94, 234, 212, 145);
+    border-radius:11px; padding:10px 18px; font-size:13px; font-weight:800;
+}
+QFrame#authCard QPushButton[kind="primary"]:hover {
+    background:qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #34D399, stop:1 #5EEAD4);
+    border-color:#99F6E4;
+}
+QFrame#authCard QPushButton[kind="primary"]:disabled {
+    background:rgba(30, 41, 59, 160); color:#64748B; border-color:rgba(255, 255, 255, 20);
+}
+QFrame#authCard QPushButton[kind="link"] {
+    background:transparent; color:#5EEAD4; border:none; font-weight:650; padding:3px 0;
+}
+QFrame#authCard QPushButton[kind="link"]:hover { color:#99F6E4; text-decoration:underline; }
+QFrame#authDemoStrip {
+    background:rgba(16, 185, 129, 22);
+    border:1px solid rgba(45, 212, 191, 62);
+    border-radius:10px;
+}
+QLabel#authDemoText { color:#A7F3D0; font-size:11px; font-weight:600; }
+
+/* ------------------------------------------- student portal (#070D16 glass) */
+QWidget[studentPortal="true"],
+QScrollArea#studentPortalPage,
+QWidget#studentPortalBody {
+    background:#070D16; color:#F1F5F9;
+}
+QWidget[studentPortal="true"] QScrollArea,
+QWidget[studentPortal="true"] QWidget#pageBody {
+    background:#070D16; color:#F1F5F9;
+}
+QWidget[studentPortal="true"] QFrame#sidebar {
+    background:rgba(10, 18, 32, 235);
+    border-right:1px solid rgba(255, 255, 255, 24);
+}
+QWidget[studentPortal="true"] QLabel#brandName { color:#F8FAFC; }
+QWidget[studentPortal="true"] QLabel#brandSub { color:#5EEAD4; }
+QWidget[studentPortal="true"] QLabel#sideSection { color:#64748B; }
+QWidget[studentPortal="true"] QPushButton[kind="side"] {
+    color:#94A3B8; border-radius:9px; padding:8px 11px;
+}
+QWidget[studentPortal="true"] QPushButton[kind="side"]:hover {
+    background:rgba(255, 255, 255, 16); color:#F8FAFC;
+}
+QWidget[studentPortal="true"] QPushButton[kind="side"]:checked {
+    background:rgba(16, 185, 129, 32); color:#5EEAD4;
+    border:1px solid rgba(45, 212, 191, 75); font-weight:750;
+}
+QLabel#sideDriveBadge {
+    background:qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #10B981, stop:1 #2DD4BF);
+    color:#041019; border-radius:9px; padding:1px 7px; font-size:10px; font-weight:800;
+}
+QFrame#sideUserCard {
+    background:rgba(13, 23, 38, 195);
+    border:1px solid rgba(45, 212, 191, 56);
+    border-radius:12px;
+}
+QLabel#sideUserName { color:#F8FAFC; font-size:12px; font-weight:750; }
+QLabel#sideUserMeta { color:#94A3B8; font-size:10px; }
+
+QWidget[studentPortal="true"] QFrame#topbar {
+    background:rgba(10, 18, 32, 224);
+    border-bottom:1px solid rgba(255, 255, 255, 24);
+}
+QWidget[studentPortal="true"] QLabel#pageTitle { color:#F8FAFC; }
+QWidget[studentPortal="true"] QLabel#rolePill {
+    background:rgba(16, 185, 129, 28); color:#5EEAD4;
+    border:1px solid rgba(45, 212, 191, 78); border-radius:9px;
+}
+QWidget[studentPortal="true"] QLabel#avatar {
+    background:qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #10B981, stop:1 #2DD4BF);
+    color:#041019;
+}
+QWidget[studentPortal="true"] QFrame#topbar QPushButton[kind="soft"] {
+    background:rgba(13, 23, 38, 185); color:#E2E8F0;
+    border:1px solid rgba(255, 255, 255, 26); border-radius:9px;
+}
+QWidget[studentPortal="true"] QFrame#topbar QPushButton[kind="soft"]:hover {
+    border-color:rgba(45, 212, 191, 115); background:rgba(19, 36, 62, 215);
+}
+QWidget[studentPortal="true"] QFrame#topbar QPushButton[hasUnread="true"] {
+    background:rgba(16, 185, 129, 44); color:#5EEAD4;
+    border:1px solid rgba(45, 212, 191, 115);
+}
+
+QScrollArea#studentPortalPage QFrame#pageHead,
+QWidget[studentPortal="true"] QFrame#pageHead {
+    border-bottom:1px solid rgba(255, 255, 255, 24);
+}
+QScrollArea#studentPortalPage QLabel#headTag,
+QWidget[studentPortal="true"] QLabel#headTag { color:#5EEAD4; letter-spacing:1.3px; }
+QScrollArea#studentPortalPage QLabel#headTitle,
+QWidget[studentPortal="true"] QLabel#headTitle { color:#F8FAFC; font-size:25px; font-weight:800; }
+QScrollArea#studentPortalPage QLabel#headSub,
+QWidget[studentPortal="true"] QLabel#headSub { color:#94A3B8; }
+
+QFrame#studentGlassCard {
+    background:rgba(13, 23, 38, 178);
+    border:1px solid rgba(255, 255, 255, 28);
+    border-radius:16px;
+}
+QFrame#studentGlassCard:hover {
+    border-color:rgba(45, 212, 191, 95);
+}
+QFrame#studentSubCard {
+    background:rgba(7, 13, 22, 180);
+    border:1px solid rgba(255, 255, 255, 24);
+    border-radius:12px;
+}
+QFrame#studentSubCard:hover {
+    border-color:rgba(45, 212, 191, 110);
+    background:rgba(13, 27, 46, 205);
+}
+QFrame#studentOfferBanner {
+    background:rgba(16, 185, 129, 26);
+    border:1px solid rgba(45, 212, 191, 88);
+    border-radius:10px;
+}
+QFrame#studentInterviewBanner {
+    background:rgba(56, 189, 248, 22);
+    border:1px solid rgba(56, 189, 248, 78);
+    border-radius:10px;
+}
+QFrame#studentChecklistItem {
+    background:rgba(7, 13, 22, 150);
+    border:1px solid rgba(255, 255, 255, 20);
+    border-radius:9px;
+}
+QFrame#studentChecklistItem[done="true"] {
+    border-color:rgba(16, 185, 129, 65);
+}
+QFrame#studentChecklistItem[done="false"]:hover {
+    border-color:rgba(45, 212, 191, 110);
+    background:rgba(15, 30, 50, 195);
+}
+
+QScrollArea#studentPortalPage QLabel[role="h2"],
+QScrollArea#studentPortalPage QLabel[role="h3"],
+QScrollArea#studentPortalPage QLabel[role="value"],
+QScrollArea#studentPortalPage QLabel[role="bigName"],
+QWidget[studentPortal="true"] QLabel[role="h2"],
+QWidget[studentPortal="true"] QLabel[role="h3"],
+QWidget[studentPortal="true"] QLabel[role="value"],
+QWidget[studentPortal="true"] QLabel[role="bigName"] { color:#F8FAFC; }
+
+QScrollArea#studentPortalPage QLabel[role="muted"],
+QScrollArea#studentPortalPage QLabel[role="eyebrow"],
+QWidget[studentPortal="true"] QLabel[role="muted"],
+QWidget[studentPortal="true"] QLabel[role="eyebrow"] { color:#94A3B8; }
+
+QScrollArea#studentPortalPage QLabel[role="skill"],
+QWidget[studentPortal="true"] QLabel[role="skill"] {
+    background:rgba(16, 185, 129, 24); color:#5EEAD4;
+    border:1px solid rgba(45, 212, 191, 65); border-radius:8px;
+}
+QScrollArea#studentPortalPage QFrame#divider,
+QWidget[studentPortal="true"] QFrame#divider { background:rgba(255, 255, 255, 22); }
+QScrollArea#studentPortalPage QProgressBar,
+QWidget[studentPortal="true"] QProgressBar { background:rgba(255, 255, 255, 22); border-radius:4px; }
+QScrollArea#studentPortalPage QProgressBar::chunk,
+QWidget[studentPortal="true"] QProgressBar::chunk {
+    background:qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #10B981, stop:1 #2DD4BF);
+    border-radius:4px;
+}
+
+QScrollArea#studentPortalPage QPushButton[kind="primary"],
+QWidget[studentPortal="true"] QPushButton[kind="primary"] {
+    background:qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #10B981, stop:1 #2DD4BF);
+    color:#041019; border:1px solid rgba(94, 234, 212, 140);
+    border-radius:9px; font-weight:800;
+}
+QScrollArea#studentPortalPage QPushButton[kind="primary"]:hover,
+QWidget[studentPortal="true"] QPushButton[kind="primary"]:hover {
+    background:qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #34D399, stop:1 #5EEAD4);
+}
+QScrollArea#studentPortalPage QPushButton[kind="soft"],
+QScrollArea#studentPortalPage QPushButton[kind="ghost"],
+QWidget[studentPortal="true"] QPushButton[kind="soft"],
+QWidget[studentPortal="true"] QPushButton[kind="ghost"] {
+    background:rgba(7, 13, 22, 185); color:#E2E8F0;
+    border:1px solid rgba(255, 255, 255, 28); border-radius:9px; font-weight:650;
+}
+QScrollArea#studentPortalPage QPushButton[kind="soft"]:hover,
+QScrollArea#studentPortalPage QPushButton[kind="ghost"]:hover,
+QWidget[studentPortal="true"] QPushButton[kind="soft"]:hover,
+QWidget[studentPortal="true"] QPushButton[kind="ghost"]:hover {
+    border-color:rgba(45, 212, 191, 115); background:rgba(18, 34, 56, 210); color:#FFFFFF;
+}
+QScrollArea#studentPortalPage QPushButton[kind="danger"],
+QWidget[studentPortal="true"] QPushButton[kind="danger"] {
+    background:rgba(244, 63, 94, 24); color:#FDA4AF;
+    border:1px solid rgba(244, 63, 94, 78); border-radius:9px;
+}
+QScrollArea#studentPortalPage QPushButton[kind="danger"]:hover,
+QWidget[studentPortal="true"] QPushButton[kind="danger"]:hover {
+    background:rgba(244, 63, 94, 44);
+}
+QScrollArea#studentPortalPage QPushButton[kind="link"],
+QWidget[studentPortal="true"] QPushButton[kind="link"] { color:#5EEAD4; }
+QScrollArea#studentPortalPage QPushButton[kind="link"]:hover,
+QWidget[studentPortal="true"] QPushButton[kind="link"]:hover { color:#99F6E4; }
+
+QWidget[studentPortal="true"] QFrame#surfaceCard,
+QWidget[studentPortal="true"] QFrame#softCard {
+    background:rgba(13, 23, 38, 178);
+    border:1px solid rgba(255, 255, 255, 28);
+    border-radius:14px;
+}
+QWidget[studentPortal="true"] QFrame#resumeNavigationPanel,
+QWidget[studentPortal="true"] QWidget#resumeNavigationPanel {
+    background:rgba(13, 23, 38, 185);
+    border:1px solid rgba(255, 255, 255, 24);
+    border-radius:12px;
+}
+QWidget[studentPortal="true"] QFrame#resumePreviewCanvas {
+    background:rgba(11, 20, 38, 220);
+    border:1px solid rgba(255, 255, 255, 26);
+}
+QWidget[studentPortal="true"] QLineEdit,
+QWidget[studentPortal="true"] QComboBox,
+QWidget[studentPortal="true"] QTextEdit {
+    background:rgba(7, 13, 22, 195); color:#F8FAFC;
+    border:1px solid rgba(255, 255, 255, 28); border-radius:9px;
+}
+QWidget[studentPortal="true"] QLineEdit:focus,
+QWidget[studentPortal="true"] QComboBox:focus,
+QWidget[studentPortal="true"] QTextEdit:focus {
+    border-color:#2DD4BF;
+}
+
+/* ----------------------------------------- recruiter suite (dark glass) */
+QWidget[recruiterPortal="true"],
+QScrollArea#recruiterPortalPage,
+QWidget#recruiterPortalBody {
+    background:#070D16; color:#F1F5F9;
+}
+QWidget[recruiterPortal="true"] QScrollArea,
+QWidget[recruiterPortal="true"] QWidget#pageBody {
+    background:#070D16; color:#F1F5F9;
+}
+QWidget[recruiterPortal="true"] QFrame#sidebar {
+    background:rgba(10, 18, 32, 238);
+    border-right:1px solid rgba(255, 255, 255, 24);
+}
+QWidget[recruiterPortal="true"] QLabel#brandName { color:#F8FAFC; }
+QWidget[recruiterPortal="true"] QLabel#brandSub { color:#5EEAD4; }
+QWidget[recruiterPortal="true"] QLabel#sideSection { color:#64748B; }
+QWidget[recruiterPortal="true"] QPushButton[kind="side"] {
+    color:#94A3B8; border-radius:9px; padding:8px 11px;
+}
+QWidget[recruiterPortal="true"] QPushButton[kind="side"]:hover {
+    background:rgba(255, 255, 255, 16); color:#F8FAFC;
+}
+QWidget[recruiterPortal="true"] QPushButton[kind="side"]:checked {
+    background:rgba(16, 185, 129, 34); color:#5EEAD4;
+    border:1px solid rgba(45, 212, 191, 78); font-weight:750;
+}
+QLabel#sideCalendarBadge {
+    background:rgba(16, 185, 129, 34); color:#5EEAD4;
+    border:1px solid rgba(45, 212, 191, 75);
+    border-radius:8px; padding:1px 7px; font-size:10px; font-weight:750;
+}
+QWidget[recruiterPortal="true"] QFrame#topbar {
+    background:rgba(10, 18, 32, 226);
+    border-bottom:1px solid rgba(255, 255, 255, 24);
+}
+QWidget[recruiterPortal="true"] QLabel#pageTitle { color:#F8FAFC; font-size:14px; font-weight:700; }
+QWidget[recruiterPortal="true"] QLabel#pageCrumb { color:#94A3B8; font-size:11px; }
+QWidget[recruiterPortal="true"] QPushButton#recruiterSearchBtn {
+    background:rgba(13, 23, 38, 195); color:#94A3B8;
+    border:1px solid rgba(255, 255, 255, 28); border-radius:10px;
+    padding:7px 14px; font-size:12px; font-weight:500; text-align:left;
+}
+QWidget[recruiterPortal="true"] QPushButton#recruiterSearchBtn:hover {
+    border-color:rgba(45, 212, 191, 110); color:#E2E8F0;
+}
+QWidget[recruiterPortal="true"] QLabel#rolePill {
+    background:rgba(16, 185, 129, 28); color:#E2E8F0;
+    border:1px solid rgba(45, 212, 191, 75); border-radius:14px;
+    padding:4px 12px; font-size:11px; font-weight:700;
+}
+QWidget[recruiterPortal="true"] QLabel#avatar {
+    background:qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #10B981, stop:1 #2DD4BF);
+    color:#041019;
+}
+QWidget[recruiterPortal="true"] QFrame#topbar QPushButton[kind="soft"] {
+    background:rgba(13, 23, 38, 185); color:#E2E8F0;
+    border:1px solid rgba(255, 255, 255, 26); border-radius:9px;
+}
+QWidget[recruiterPortal="true"] QFrame#topbar QPushButton[kind="soft"]:hover {
+    border-color:rgba(45, 212, 191, 115); background:rgba(19, 36, 62, 215);
+}
+QWidget[recruiterPortal="true"] QFrame#topbar QPushButton[hasUnread="true"] {
+    background:rgba(16, 185, 129, 44); color:#5EEAD4;
+    border:1px solid rgba(45, 212, 191, 115);
+}
+
+QFrame#recruiterGlassCard, QFrame#recruiterStatCard {
+    background:rgba(13, 23, 38, 182);
+    border:1px solid rgba(255, 255, 255, 28);
+    border-radius:16px;
+}
+QFrame#recruiterGlassCard:hover, QFrame#recruiterStatCard:hover {
+    border-color:rgba(45, 212, 191, 105);
+}
+QFrame#recruiterKanbanCol {
+    background:rgba(8, 16, 29, 190);
+    border:1px solid rgba(255, 255, 255, 24);
+    border-radius:12px;
+}
+QFrame#recruiterKanbanCard {
+    background:rgba(15, 28, 48, 200);
+    border:1px solid rgba(255, 255, 255, 26);
+    border-radius:10px;
+}
+QFrame#recruiterKanbanCard:hover {
+    border-color:rgba(45, 212, 191, 115);
+}
+QFrame#recruiterSubRow {
+    background:rgba(8, 16, 29, 175);
+    border:1px solid rgba(255, 255, 255, 22);
+    border-radius:11px;
+}
+QFrame#recruiterSubRow:hover {
+    border-color:rgba(45, 212, 191, 95);
+}
+
+QScrollArea#recruiterPortalPage QLabel[role="h2"],
+QScrollArea#recruiterPortalPage QLabel[role="h3"],
+QScrollArea#recruiterPortalPage QLabel[role="value"],
+QScrollArea#recruiterPortalPage QLabel[role="statValue"],
+QScrollArea#recruiterPortalPage QLabel[role="bigName"],
+QWidget[recruiterPortal="true"] QLabel[role="h2"],
+QWidget[recruiterPortal="true"] QLabel[role="h3"],
+QWidget[recruiterPortal="true"] QLabel[role="value"],
+QWidget[recruiterPortal="true"] QLabel[role="statValue"],
+QWidget[recruiterPortal="true"] QLabel[role="bigName"] { color:#F8FAFC; }
+
+QScrollArea#recruiterPortalPage QLabel[role="muted"],
+QScrollArea#recruiterPortalPage QLabel[role="eyebrow"],
+QWidget[recruiterPortal="true"] QLabel[role="muted"],
+QWidget[recruiterPortal="true"] QLabel[role="eyebrow"] { color:#94A3B8; }
+
+QScrollArea#recruiterPortalPage QLabel[role="skill"],
+QWidget[recruiterPortal="true"] QLabel[role="skill"] {
+    background:rgba(255, 255, 255, 16); color:#CBD5E1;
+    border:1px solid rgba(255, 255, 255, 28); border-radius:9px; padding:2px 8px;
+}
+QScrollArea#recruiterPortalPage QFrame#divider,
+QWidget[recruiterPortal="true"] QFrame#divider { background:rgba(255, 255, 255, 22); }
+
+QScrollArea#recruiterPortalPage QPushButton[kind="primary"],
+QWidget[recruiterPortal="true"] QPushButton[kind="primary"] {
+    background:qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #10B981, stop:1 #2DD4BF);
+    color:#041019; border:1px solid rgba(94, 234, 212, 145);
+    border-radius:10px; padding:8px 15px; font-weight:800;
+}
+QScrollArea#recruiterPortalPage QPushButton[kind="primary"]:hover,
+QWidget[recruiterPortal="true"] QPushButton[kind="primary"]:hover {
+    background:qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #34D399, stop:1 #5EEAD4);
+}
+QScrollArea#recruiterPortalPage QPushButton[kind="soft"],
+QScrollArea#recruiterPortalPage QPushButton[kind="ghost"],
+QWidget[recruiterPortal="true"] QPushButton[kind="soft"],
+QWidget[recruiterPortal="true"] QPushButton[kind="ghost"] {
+    background:rgba(13, 23, 38, 190); color:#E2E8F0;
+    border:1px solid rgba(255, 255, 255, 28); border-radius:10px; padding:8px 13px; font-weight:650;
+}
+QScrollArea#recruiterPortalPage QPushButton[kind="soft"]:hover,
+QScrollArea#recruiterPortalPage QPushButton[kind="ghost"]:hover,
+QWidget[recruiterPortal="true"] QPushButton[kind="soft"]:hover,
+QWidget[recruiterPortal="true"] QPushButton[kind="ghost"]:hover {
+    border-color:rgba(45, 212, 191, 115); background:rgba(20, 38, 64, 215); color:#FFFFFF;
+}
+QScrollArea#recruiterPortalPage QPushButton[kind="done"],
+QWidget[recruiterPortal="true"] QPushButton[kind="done"] {
+    background:rgba(16, 185, 129, 34); color:#5EEAD4;
+    border:1px solid rgba(45, 212, 191, 90); border-radius:10px; font-weight:750;
+}
+QScrollArea#recruiterPortalPage QPushButton[kind="chip"],
+QWidget[recruiterPortal="true"] QPushButton[kind="chip"] {
+    background:rgba(13, 23, 38, 175); color:#94A3B8;
+    border:1px solid rgba(255, 255, 255, 26); border-radius:14px;
+    padding:5px 14px; font-size:12px; font-weight:650;
+}
+QScrollArea#recruiterPortalPage QPushButton[kind="chip"]:hover,
+QWidget[recruiterPortal="true"] QPushButton[kind="chip"]:hover {
+    border-color:rgba(45, 212, 191, 95); color:#F8FAFC;
+}
+QScrollArea#recruiterPortalPage QPushButton[kind="chip"]:checked,
+QWidget[recruiterPortal="true"] QPushButton[kind="chip"]:checked {
+    background:qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #10B981, stop:1 #2DD4BF);
+    color:#041019; border-color:#5EEAD4; font-weight:800;
+}
+QScrollArea#recruiterPortalPage QTableWidget,
+QWidget[recruiterPortal="true"] QTableWidget {
+    background:transparent; color:#E2E8F0;
+}
+QScrollArea#recruiterPortalPage QTableWidget::item,
+QWidget[recruiterPortal="true"] QTableWidget::item {
+    border-bottom:1px solid rgba(255, 255, 255, 16);
+}
+QScrollArea#recruiterPortalPage QTableWidget::item:hover,
+QWidget[recruiterPortal="true"] QTableWidget::item:hover {
+    background:rgba(45, 212, 191, 18);
+}
+QScrollArea#recruiterPortalPage QHeaderView::section,
+QWidget[recruiterPortal="true"] QHeaderView::section {
+    background:rgba(8, 16, 29, 200); color:#64748B;
+    border-bottom:1px solid rgba(255, 255, 255, 22);
+}
+QScrollArea#recruiterPortalPage QComboBox,
+QWidget[recruiterPortal="true"] QComboBox,
+QWidget[recruiterPortal="true"] QLineEdit,
+QWidget[recruiterPortal="true"] QTextEdit {
+    background:rgba(7, 13, 22, 195); color:#F8FAFC;
+    border:1px solid rgba(255, 255, 255, 28); border-radius:9px;
+}
+QScrollArea#recruiterPortalPage QComboBox QAbstractItemView,
+QWidget[recruiterPortal="true"] QComboBox QAbstractItemView {
+    background:#0D1726; color:#F8FAFC; border:1px solid rgba(45, 212, 191, 80);
+}
+QWidget[recruiterPortal="true"] QFrame#surfaceCard,
+QWidget[recruiterPortal="true"] QFrame#softCard {
+    background:rgba(13, 23, 38, 182);
+    border:1px solid rgba(255, 255, 255, 28);
+    border-radius:14px;
+}
+
+/* ---------------------------------------- placement office (dark glass) */
+QWidget[placementPortal="true"],
+QScrollArea#placementPortalPage,
+QWidget#placementPortalBody {
+    background:#070D16; color:#F1F5F9;
+}
+QWidget[placementPortal="true"] QScrollArea,
+QWidget[placementPortal="true"] QWidget#pageBody {
+    background:#070D16; color:#F1F5F9;
+}
+QWidget[placementPortal="true"] QFrame#sidebar {
+    background:rgba(10, 18, 32, 238);
+    border-right:1px solid rgba(255, 255, 255, 24);
+}
+QWidget[placementPortal="true"] QLabel#brandName { color:#F8FAFC; }
+QWidget[placementPortal="true"] QLabel#brandSub { color:#5EEAD4; }
+QWidget[placementPortal="true"] QLabel#sideSection { color:#64748B; }
+QWidget[placementPortal="true"] QPushButton[kind="side"] {
+    color:#94A3B8; border-radius:9px; padding:7px 11px;
+}
+QWidget[placementPortal="true"] QPushButton[kind="side"]:hover {
+    background:rgba(255, 255, 255, 16); color:#F8FAFC;
+}
+QWidget[placementPortal="true"] QPushButton[kind="side"]:checked {
+    background:rgba(16, 185, 129, 34); color:#5EEAD4;
+    border:1px solid rgba(45, 212, 191, 78); font-weight:750;
+}
+QLabel#sideCountBadge {
+    background:rgba(255, 255, 255, 20); color:#CBD5E1;
+    border:1px solid rgba(255, 255, 255, 28);
+    border-radius:8px; padding:1px 7px; font-size:10px; font-weight:700;
+}
+QLabel#sideSubMeta { color:#64748B; font-size:10px; padding-left:11px; }
+
+QWidget[placementPortal="true"] QFrame#topbar {
+    background:rgba(10, 18, 32, 226);
+    border-bottom:1px solid rgba(255, 255, 255, 24);
+}
+QWidget[placementPortal="true"] QLabel#pageTitle { color:#F8FAFC; font-size:14px; font-weight:700; }
+QWidget[placementPortal="true"] QLabel#pageCrumb { color:#94A3B8; font-size:11px; }
+QWidget[placementPortal="true"] QPushButton#placementSearchBtn {
+    background:rgba(13, 23, 38, 195); color:#94A3B8;
+    border:1px solid rgba(255, 255, 255, 28); border-radius:10px;
+    padding:7px 14px; font-size:12px; font-weight:500; text-align:left;
+}
+QWidget[placementPortal="true"] QPushButton#placementSearchBtn:hover {
+    border-color:rgba(45, 212, 191, 110); color:#E2E8F0;
+}
+QWidget[placementPortal="true"] QLabel#rolePill {
+    background:rgba(16, 185, 129, 24); color:#CBD5E1;
+    border:1px solid rgba(255, 255, 255, 32); border-radius:14px;
+    padding:4px 12px; font-size:11px; font-weight:700;
+}
+QWidget[placementPortal="true"] QLabel#avatar {
+    background:qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #10B981, stop:1 #2DD4BF);
+    color:#041019;
+}
+QWidget[placementPortal="true"] QFrame#topbar QPushButton[kind="soft"] {
+    background:rgba(13, 23, 38, 185); color:#E2E8F0;
+    border:1px solid rgba(255, 255, 255, 26); border-radius:9px;
+}
+QWidget[placementPortal="true"] QFrame#topbar QPushButton[kind="soft"]:hover {
+    border-color:rgba(45, 212, 191, 115); background:rgba(19, 36, 62, 215);
+}
+QWidget[placementPortal="true"] QFrame#topbar QPushButton[hasUnread="true"] {
+    background:rgba(244, 63, 94, 34); color:#FDA4AF;
+    border:1px solid rgba(244, 63, 94, 95);
+}
+
+QFrame#placementGlassCard, QFrame#placementStatCard {
+    background:rgba(13, 23, 38, 182);
+    border:1px solid rgba(255, 255, 255, 28);
+    border-radius:16px;
+}
+QFrame#placementGlassCard:hover, QFrame#placementStatCard:hover {
+    border-color:rgba(45, 212, 191, 105);
+}
+QFrame#placementSubRow {
+    background:rgba(8, 16, 29, 175);
+    border:1px solid rgba(255, 255, 255, 22);
+    border-radius:11px;
+}
+QFrame#placementSubRow:hover {
+    border-color:rgba(45, 212, 191, 95);
+}
+QWidget[placementPortal="true"] QFrame#pageHead {
+    border-bottom:1px solid rgba(255, 255, 255, 24);
+}
+QWidget[placementPortal="true"] QLabel#headTag { color:#5EEAD4; }
+QWidget[placementPortal="true"] QLabel#headTitle { color:#F8FAFC; }
+QWidget[placementPortal="true"] QLabel#headSub { color:#94A3B8; }
+
+QScrollArea#placementPortalPage QLabel[role="h2"],
+QScrollArea#placementPortalPage QLabel[role="h3"],
+QScrollArea#placementPortalPage QLabel[role="value"],
+QScrollArea#placementPortalPage QLabel[role="statValue"],
+QScrollArea#placementPortalPage QLabel[role="bigName"],
+QWidget[placementPortal="true"] QLabel[role="h2"],
+QWidget[placementPortal="true"] QLabel[role="h3"],
+QWidget[placementPortal="true"] QLabel[role="value"],
+QWidget[placementPortal="true"] QLabel[role="statValue"],
+QWidget[placementPortal="true"] QLabel[role="bigName"] { color:#F8FAFC; }
+
+QScrollArea#placementPortalPage QLabel[role="muted"],
+QScrollArea#placementPortalPage QLabel[role="eyebrow"],
+QWidget[placementPortal="true"] QLabel[role="muted"],
+QWidget[placementPortal="true"] QLabel[role="eyebrow"] { color:#94A3B8; }
+
+QWidget[placementPortal="true"] QFrame#divider { background:rgba(255, 255, 255, 22); }
+QWidget[placementPortal="true"] QProgressBar { background:rgba(255, 255, 255, 20); border-radius:4px; }
+QWidget[placementPortal="true"] QProgressBar::chunk {
+    background:qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #10B981, stop:1 #2DD4BF);
+    border-radius:4px;
+}
+QWidget[placementPortal="true"] QPushButton[kind="primary"] {
+    background:qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #10B981, stop:1 #2DD4BF);
+    color:#041019; border:1px solid rgba(94, 234, 212, 145);
+    border-radius:10px; padding:8px 15px; font-weight:800;
+}
+QWidget[placementPortal="true"] QPushButton[kind="primary"]:hover {
+    background:qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #34D399, stop:1 #5EEAD4);
+}
+QWidget[placementPortal="true"] QPushButton[kind="soft"],
+QWidget[placementPortal="true"] QPushButton[kind="ghost"] {
+    background:rgba(13, 23, 38, 190); color:#E2E8F0;
+    border:1px solid rgba(255, 255, 255, 28); border-radius:10px; padding:8px 13px; font-weight:650;
+}
+QWidget[placementPortal="true"] QPushButton[kind="soft"]:hover,
+QWidget[placementPortal="true"] QPushButton[kind="ghost"]:hover {
+    border-color:rgba(45, 212, 191, 115); background:rgba(20, 38, 64, 215); color:#FFFFFF;
+}
+QWidget[placementPortal="true"] QPushButton[kind="link"] { color:#5EEAD4; }
+QWidget[placementPortal="true"] QPushButton[kind="link"]:hover { color:#99F6E4; }
+
+QWidget[placementPortal="true"] QTableWidget { background:transparent; color:#E2E8F0; }
+QWidget[placementPortal="true"] QTableWidget::item { border-bottom:1px solid rgba(255, 255, 255, 16); }
+QWidget[placementPortal="true"] QTableWidget::item:hover { background:rgba(45, 212, 191, 18); }
+QWidget[placementPortal="true"] QHeaderView::section {
+    background:rgba(8, 16, 29, 200); color:#64748B;
+    border-bottom:1px solid rgba(255, 255, 255, 22);
+}
+QWidget[placementPortal="true"] QComboBox,
+QWidget[placementPortal="true"] QLineEdit,
+QWidget[placementPortal="true"] QTextEdit {
+    background:rgba(7, 13, 22, 195); color:#F8FAFC;
+    border:1px solid rgba(255, 255, 255, 28); border-radius:9px;
+}
+QWidget[placementPortal="true"] QFrame#surfaceCard,
+QWidget[placementPortal="true"] QFrame#softCard {
+    background:rgba(13, 23, 38, 182);
+    border:1px solid rgba(255, 255, 255, 28);
+    border-radius:14px;
+}
 )QSS";
 
     q += pillRule("success", "@SUCCESSSOFT@", "@SUCCESS@", "@SUCCESSLINE@");
@@ -452,13 +1182,75 @@ QPushButton#authBackLink:hover { color:@ACCENTDARK@; }
 QLabel[pillSize="small"] { padding:1px 5px; font-size:10px; border-radius:5px; }
 )QSS";
 
-    // The auth screen keeps its own darker ground in light mode so signing in
-    // reads as a distinct place; in dark mode it simply follows the app.
-    const QString landingBg      = dark ? c.background : QStringLiteral("#0C1512");
-    const QString landingSurface = dark ? c.surface    : QStringLiteral("#15211D");
-    const QString landingBorder  = dark ? c.border     : QStringLiteral("#26352F");
-    const QString landingFg      = dark ? c.text       : QStringLiteral("#ECF2EF");
-    const QString landingMuted   = dark ? c.textMuted  : QStringLiteral("#92A6A0");
+    if (dark) {
+        q += R"QSS(
+/* -------------------------------- global #070D16 glass + emerald-teal skin */
+QDialog, QMessageBox { background:#070D16; color:#F1F5F9; border:1px solid rgba(255, 255, 255, 24); }
+QMenu { background:#0D1726; color:#F1F5F9; border:1px solid rgba(45, 212, 191, 80); border-radius:10px; padding:6px; }
+QMenu::item { padding:7px 22px 7px 12px; border-radius:6px; }
+QMenu::item:selected { background:rgba(16, 185, 129, 36); color:#5EEAD4; }
+QFrame#surfaceCard, QFrame#softCard {
+    background:rgba(13, 23, 38, 190); border:1px solid rgba(255, 255, 255, 26); border-radius:14px;
+}
+QFrame#dayCell { background:rgba(13, 23, 38, 185); border:1px solid rgba(255, 255, 255, 24); border-radius:8px; }
+QFrame#dayCell[today="true"] { background:rgba(16, 185, 129, 28); border:1px solid #2DD4BF; }
+QFrame#dayCell[other="true"] { background:rgba(7, 13, 22, 150); }
+QPushButton[kind="primary"] {
+    background:qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #10B981, stop:1 #2DD4BF);
+    color:#041019; border:1px solid rgba(94, 234, 212, 145); border-radius:10px; font-weight:800;
+}
+QPushButton[kind="primary"]:hover {
+    background:qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #34D399, stop:1 #5EEAD4);
+}
+QPushButton[kind="soft"], QPushButton[kind="ghost"] {
+    background:rgba(13, 23, 38, 195); color:#E2E8F0;
+    border:1px solid rgba(255, 255, 255, 28); border-radius:10px; font-weight:650;
+}
+QPushButton[kind="soft"]:hover, QPushButton[kind="ghost"]:hover {
+    border-color:rgba(45, 212, 191, 115); background:rgba(20, 38, 64, 220); color:#FFFFFF;
+}
+QPushButton[kind="chip"] {
+    background:rgba(13, 23, 38, 185); color:#94A3B8;
+    border:1px solid rgba(255, 255, 255, 26); border-radius:14px;
+}
+QPushButton[kind="chip"]:checked {
+    background:qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #10B981, stop:1 #2DD4BF);
+    color:#041019; border-color:#5EEAD4; font-weight:800;
+}
+QDialogButtonBox QPushButton, QMessageBox QPushButton {
+    background:qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #10B981, stop:1 #2DD4BF);
+    color:#041019; border:none; border-radius:9px; padding:7px 16px; font-weight:800;
+}
+QLineEdit, QComboBox, QDateEdit, QTimeEdit, QDoubleSpinBox, QSpinBox, QTextEdit, QListWidget {
+    background:rgba(7, 13, 22, 200); color:#F8FAFC;
+    border:1px solid rgba(255, 255, 255, 28); border-radius:9px;
+}
+QLineEdit:focus, QComboBox:focus, QDateEdit:focus, QTimeEdit:focus,
+QDoubleSpinBox:focus, QSpinBox:focus, QTextEdit:focus { border-color:#2DD4BF; }
+QComboBox QAbstractItemView { background:#0D1726; color:#F8FAFC; border:1px solid rgba(45, 212, 191, 80); }
+QHeaderView::section { background:rgba(8, 16, 29, 210); color:#64748B; border-bottom:1px solid rgba(255, 255, 255, 22); }
+QTableWidget::item { border-bottom:1px solid rgba(255, 255, 255, 16); }
+QTableWidget::item:hover { background:rgba(45, 212, 191, 18); }
+QProgressBar { background:rgba(255, 255, 255, 20); border-radius:4px; }
+QProgressBar::chunk {
+    background:qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #10B981, stop:1 #2DD4BF);
+    border-radius:4px;
+}
+QFrame#resumeNavigationPanel, QWidget#resumeNavigationPanel {
+    background:rgba(13, 23, 38, 190); border:1px solid rgba(255, 255, 255, 24); border-radius:12px;
+}
+QFrame#resumePreviewCanvas {
+    background:rgba(11, 20, 38, 220); border:1px solid rgba(255, 255, 255, 26); border-radius:12px;
+}
+)QSS";
+    }
+
+    // The auth/landing screen uses a dedicated dark-navy SaaS palette in both modes.
+    const QString landingBg      = QStringLiteral("#0B1426");
+    const QString landingSurface = QStringLiteral("#0F1D36");
+    const QString landingBorder  = QStringLiteral("#1E3354");
+    const QString landingFg      = QStringLiteral("#F1F5F9");
+    const QString landingMuted   = QStringLiteral("#94A3B8");
 
     const QHash<QString, QString> map {
         { "@TEXT@", c.text }, { "@TEXTC@", mix(c.text, "#000000", dark ? 0.0 : 0.05) },
@@ -502,6 +1294,11 @@ inline void applyPalette(QApplication &app) {
 }
 
 inline void install(QApplication &app) {
+    QSettings settings;
+    if (!settings.value("theme/glassDefaultApplied", false).toBool()) {
+        settings.setValue("theme/mode", "Dark");
+        settings.setValue("theme/glassDefaultApplied", true);
+    }
     invalidateTokens();
     loadBundledFonts();
     app.setStyle("Fusion");               // consistent rendering for style sheets
@@ -634,17 +1431,31 @@ public:
 protected:
     void paintEvent(QPaintEvent *) override {
         const Tokens c = tokens();
+        const QWidget *win = window();
+        const bool glass = isDark() || (win && (win->property("studentPortal").toBool() ||
+                                                win->property("recruiterPortal").toBool() ||
+                                                win->property("placementPortal").toBool()));
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
         const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -1.5);
-        QColor edge(c.text);
-        edge.setAlpha(isDark() ? 46 : 12);
-        p.setPen(Qt::NoPen);
-        p.setBrush(edge);
-        p.drawRoundedRect(r.translated(0, 1), radius, radius);
-        p.setBrush(QColor(c.surface));
-        p.setPen(QPen(QColor(c.border), 1));
-        p.drawRoundedRect(r, radius, radius);
+        const int rad = glass ? qMax(radius, 14) : radius;
+        if (glass) {
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(0, 0, 0, 60));
+            p.drawRoundedRect(r.translated(0, 2), rad, rad);
+            p.setBrush(QColor(13, 23, 38, 198));
+            p.setPen(QPen(QColor(255, 255, 255, 30), 1));
+            p.drawRoundedRect(r, rad, rad);
+        } else {
+            QColor edge(c.text);
+            edge.setAlpha(12);
+            p.setPen(Qt::NoPen);
+            p.setBrush(edge);
+            p.drawRoundedRect(r.translated(0, 1), rad, rad);
+            p.setBrush(QColor(c.surface));
+            p.setPen(QPen(QColor(c.border), 1));
+            p.drawRoundedRect(r, rad, rad);
+        }
     }
 };
 
