@@ -335,7 +335,7 @@ private:
             refreshPlacementSidebar();
         }
 
-        auto *helpRow = Theme::button((isRecruiterSession || isPlacementSession) ? "Help & Support" : "Shortcuts  F1", "link");
+        auto *helpRow = Theme::button("Help & Support", "link");
         helpRow->setToolTip("Show the keyboard shortcuts");
         connect(helpRow, &QPushButton::clicked, this, [this]() { showShortcutHelp(); });
         sideLayout->addWidget(helpRow);
@@ -344,7 +344,7 @@ private:
         auto *header = new QFrame;
         header->setObjectName("topbar");
         header->setAttribute(Qt::WA_StyledBackground, true);
-        header->setFixedHeight((isRecruiterSession || isPlacementSession) ? 62 : 58);
+        header->setFixedHeight(62);
         topBarLayout = new QHBoxLayout(header);
         auto *topBar = topBarLayout;
         topBar->setContentsMargins(20, 0, 16, 0);
@@ -371,6 +371,16 @@ private:
             crumbBox->addWidget(pageTitleLabel);
             crumbBox->addWidget(pageCrumbSubLabel);
             topBar->addLayout(crumbBox);
+        } else if (isStudentSession) {
+            auto *crumbBox = new QVBoxLayout;
+            crumbBox->setSpacing(1);
+            pageTitleLabel = new QLabel(QString("Student Portal  /  My Profile  /  %1").arg(displayName));
+            pageTitleLabel->setObjectName("pageTitle");
+            pageCrumbSubLabel = new QLabel(studentSubline());
+            pageCrumbSubLabel->setObjectName("pageCrumb");
+            crumbBox->addWidget(pageTitleLabel);
+            crumbBox->addWidget(pageCrumbSubLabel);
+            topBar->addLayout(crumbBox);
         } else {
             pageTitleLabel = new QLabel(navTitles.value(0));
             pageTitleLabel->setObjectName("pageTitle");
@@ -381,13 +391,17 @@ private:
         auto *searchButton = Theme::button(
             isRecruiterSession ? "Search candidates, resumes, test scores... (Ctrl+K)"
             : isPlacementSession ? "Search drives, students, companies, applications... (Ctrl+K)"
-                                 : "Search  Ctrl+K", "soft");
+            : isStudentSession ? "Search drives, applications, schedule... (Ctrl+K)"
+                               : "Search  Ctrl+K", "soft");
         if (isRecruiterSession) {
             searchButton->setObjectName("recruiterSearchBtn");
             searchButton->setMinimumWidth(280);
         } else if (isPlacementSession) {
             searchButton->setObjectName("placementSearchBtn");
             searchButton->setMinimumWidth(290);
+        } else if (isStudentSession) {
+            searchButton->setObjectName("studentSearchBtn");
+            searchButton->setMinimumWidth(270);
         }
         searchButton->setToolTip("Search students, drives, applications and events");
         searchButton->setAccessibleName("Search");
@@ -561,10 +575,21 @@ private:
             } else if (isPlacementSession) {
                 const QString tabLabel = navTitles[index] == "Dashboard" ? QStringLiteral("Operations Dashboard") : navTitles[index];
                 pageTitleLabel->setText(QString("Placement Office  /  %1").arg(tabLabel));
+            } else if (isStudentSession && session) {
+                pageTitleLabel->setText(
+                    QString("Student Portal  /  %1  /  %2").arg(navTitles[index], session->getName()));
             } else {
                 pageTitleLabel->setText(navTitles[index]);
             }
         }
+    }
+
+    QString studentSubline() const {
+        if (!session) return {};
+        const auto s = store.findStudent(session->getEmail());
+        if (!s) return QStringLiteral("Candidate Career Workspace · Batch 2026");
+        return QString("%1  ·  CGPA %2  ·  %3").arg(
+            s->getCourse(), s->cgpaValue() >= 0 ? s->getCgpa() : QStringLiteral("N/A"), s->getStatus());
     }
 
     QString recruiterDriveSubline() const {
@@ -637,6 +662,7 @@ private:
                 : student->getStatus();
             sideUserMetaLabel->setText(cgpaText);
         }
+        if (pageCrumbSubLabel) pageCrumbSubLabel->setText(studentSubline());
     }
 
     // Re-reads the unread count from the store; only called when the data changed.
@@ -684,6 +710,10 @@ private:
                 searchButtonWidget->setText(compact ? QStringLiteral("Search")
                     : QStringLiteral("Search drives, students, companies, applications... (Ctrl+K)"));
                 searchButtonWidget->setMinimumWidth(compact ? 0 : 290);
+            } else if (isStudentSession) {
+                searchButtonWidget->setText(compact ? QStringLiteral("Search")
+                    : QStringLiteral("Search drives, applications, schedule... (Ctrl+K)"));
+                searchButtonWidget->setMinimumWidth(compact ? 0 : 270);
             } else {
                 searchButtonWidget->setText(compact ? QStringLiteral("Search") : "Search  Ctrl+K");
             }

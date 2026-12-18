@@ -652,10 +652,20 @@ QWidget[studentPortal="true"] QFrame#topbar {
     background:rgba(10, 18, 32, 224);
     border-bottom:1px solid rgba(255, 255, 255, 24);
 }
-QWidget[studentPortal="true"] QLabel#pageTitle { color:#F8FAFC; }
+QWidget[studentPortal="true"] QLabel#pageTitle { color:#F8FAFC; font-size:14px; font-weight:700; }
+QWidget[studentPortal="true"] QLabel#pageCrumb { color:#94A3B8; font-size:11px; }
+QWidget[studentPortal="true"] QPushButton#studentSearchBtn {
+    background:rgba(13, 23, 38, 195); color:#94A3B8;
+    border:1px solid rgba(255, 255, 255, 28); border-radius:10px;
+    padding:7px 14px; font-size:12px; font-weight:500; text-align:left;
+}
+QWidget[studentPortal="true"] QPushButton#studentSearchBtn:hover {
+    border-color:rgba(45, 212, 191, 110); color:#E2E8F0;
+}
 QWidget[studentPortal="true"] QLabel#rolePill {
     background:rgba(16, 185, 129, 28); color:#5EEAD4;
-    border:1px solid rgba(45, 212, 191, 78); border-radius:9px;
+    border:1px solid rgba(45, 212, 191, 78); border-radius:14px;
+    padding:4px 12px; font-size:11px; font-weight:700;
 }
 QWidget[studentPortal="true"] QLabel#avatar {
     background:qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #10B981, stop:1 #2DD4BF);
@@ -684,13 +694,13 @@ QWidget[studentPortal="true"] QLabel#headTitle { color:#F8FAFC; font-size:25px; 
 QScrollArea#studentPortalPage QLabel#headSub,
 QWidget[studentPortal="true"] QLabel#headSub { color:#94A3B8; }
 
-QFrame#studentGlassCard {
-    background:rgba(13, 23, 38, 178);
+QFrame#studentGlassCard, QFrame#studentStatCard {
+    background:rgba(13, 23, 38, 182);
     border:1px solid rgba(255, 255, 255, 28);
     border-radius:16px;
 }
-QFrame#studentGlassCard:hover {
-    border-color:rgba(45, 212, 191, 95);
+QFrame#studentGlassCard:hover, QFrame#studentStatCard:hover {
+    border-color:rgba(45, 212, 191, 105);
 }
 QFrame#studentSubCard {
     background:rgba(7, 13, 22, 180);
@@ -727,10 +737,12 @@ QFrame#studentChecklistItem[done="false"]:hover {
 QScrollArea#studentPortalPage QLabel[role="h2"],
 QScrollArea#studentPortalPage QLabel[role="h3"],
 QScrollArea#studentPortalPage QLabel[role="value"],
+QScrollArea#studentPortalPage QLabel[role="statValue"],
 QScrollArea#studentPortalPage QLabel[role="bigName"],
 QWidget[studentPortal="true"] QLabel[role="h2"],
 QWidget[studentPortal="true"] QLabel[role="h3"],
 QWidget[studentPortal="true"] QLabel[role="value"],
+QWidget[studentPortal="true"] QLabel[role="statValue"],
 QWidget[studentPortal="true"] QLabel[role="bigName"] { color:#F8FAFC; }
 
 QScrollArea#studentPortalPage QLabel[role="muted"],
@@ -1242,6 +1254,24 @@ QFrame#resumeNavigationPanel, QWidget#resumeNavigationPanel {
 QFrame#resumePreviewCanvas {
     background:rgba(11, 20, 38, 220); border:1px solid rgba(255, 255, 255, 26); border-radius:12px;
 }
+QFrame#emptyState {
+    background:rgba(13, 23, 38, 145); border:1px dashed rgba(255, 255, 255, 34); border-radius:14px;
+}
+QPushButton[kind="danger"] {
+    background:rgba(244, 63, 94, 26); color:#FDA4AF;
+    border:1px solid rgba(244, 63, 94, 82); border-radius:10px; font-weight:650;
+}
+QPushButton[kind="danger"]:hover { background:rgba(244, 63, 94, 46); }
+QPushButton[kind="done"] {
+    background:rgba(16, 185, 129, 32); color:#5EEAD4;
+    border:1px solid rgba(45, 212, 191, 88); border-radius:10px; font-weight:750;
+}
+QPushButton[kind="link"] { color:#5EEAD4; }
+QPushButton[kind="link"]:hover { color:#99F6E4; }
+QFrame#pageHead { border-bottom:1px solid rgba(255, 255, 255, 22); }
+QLabel#headTag { color:#5EEAD4; letter-spacing:1.2px; }
+QLabel#headTitle { color:#F8FAFC; }
+QLabel#headSub { color:#94A3B8; }
 )QSS";
     }
 
@@ -1378,11 +1408,31 @@ public:
 
 protected:
     void paintEvent(QPaintEvent *) override {
-        // Colours read from the tokens at paint time, so avatars follow the theme
-        // instead of staying on the old forest/amber pair.
         const Tokens c = tokens();
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
+        const QRectF r(rect());
+        if (isDark()) {
+            if (accented) {
+                QLinearGradient g(r.topLeft(), r.bottomRight());
+                g.setColorAt(0.0, QColor("#10B981"));
+                g.setColorAt(1.0, QColor("#2DD4BF"));
+                p.setPen(Qt::NoPen);
+                p.setBrush(g);
+            } else {
+                p.setPen(QPen(QColor(45, 212, 191, 80), 1));
+                p.setBrush(QColor(16, 185, 129, 32));
+            }
+            p.drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), sz / 3.2, sz / 3.2);
+            QFont f(sans());
+            f.setPixelSize(qMax(9, int(sz / 2.6)));
+            f.setWeight(QFont::ExtraBold);
+            f.setLetterSpacing(QFont::AbsoluteSpacing, -0.3);
+            p.setFont(f);
+            p.setPen(QColor(accented ? QStringLiteral("#041019") : QStringLiteral("#5EEAD4")));
+            p.drawText(rect(), Qt::AlignCenter, text);
+            return;
+        }
         p.setPen(Qt::NoPen);
         p.setBrush(QColor(accented ? c.accent : c.accentSoft));
         p.drawRoundedRect(rect(), sz / 3.2, sz / 3.2);
@@ -1800,6 +1850,34 @@ inline QFrame *tableCard(const QString &title, const QString &sub, QWidget *trai
 }
 
 // ---------------------------------------------------------- page scaffold
+class AmbientPageBody : public QWidget {
+public:
+    explicit AmbientPageBody(QWidget *parent = nullptr) : QWidget(parent) {
+        setObjectName("pageBody");
+        setAttribute(Qt::WA_StyledBackground, true);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        const Tokens c = tokens();
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const QRectF r(rect());
+        p.fillRect(r, QColor(c.background));
+        if (isDark()) {
+            QRadialGradient topLeft(QPointF(r.width() * 0.14, 90), qMax(300.0, r.width() * 0.42));
+            topLeft.setColorAt(0.0, QColor(16, 185, 129, 26));
+            topLeft.setColorAt(1.0, QColor(7, 13, 22, 0));
+            p.fillRect(r, topLeft);
+
+            QRadialGradient topRight(QPointF(r.width() * 0.88, 130), qMax(280.0, r.width() * 0.36));
+            topRight.setColorAt(0.0, QColor(45, 212, 191, 22));
+            topRight.setColorAt(1.0, QColor(7, 13, 22, 0));
+            p.fillRect(r, topRight);
+        }
+    }
+};
+
 class Page : public QScrollArea {
 public:
     explicit Page(QWidget *parent = nullptr) : QScrollArea(parent) {
@@ -1807,9 +1885,7 @@ public:
         setFrameShape(QFrame::NoFrame);
         setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         setSizeAdjustPolicy(QAbstractScrollArea::AdjustIgnored);
-        body = new QWidget;
-        body->setObjectName("pageBody");
-        body->setAttribute(Qt::WA_StyledBackground, true);
+        body = new AmbientPageBody;
         lay = new QVBoxLayout(body);
         lay->setContentsMargins(28, 22, 28, 32);
         lay->setSpacing(16);

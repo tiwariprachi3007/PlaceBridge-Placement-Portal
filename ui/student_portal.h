@@ -57,6 +57,20 @@ private:
         return f;
     }
 
+    QWidget *kpiCard(const QString &value, const QString &title, const QString &sub,
+                     const QString &badgeText, const QString &badgeTone) {
+        auto *c = glassCard();
+        c->setObjectName("studentStatCard");
+        auto *v = Theme::vbox(c, 18, 6);
+        auto *top = new QHBoxLayout;
+        top->addWidget(Theme::label(value, "statValue"), 1);
+        top->addWidget(Theme::pill(badgeText, badgeTone), 0, Qt::AlignVCenter);
+        v->addLayout(top);
+        v->addWidget(Theme::label(title, "h3"));
+        v->addWidget(Theme::label(sub, "muted", nullptr, true));
+        return c;
+    }
+
     void build() {
         const auto found = ctx.store->findStudent(email);
         if (!found) {
@@ -78,6 +92,46 @@ private:
                                    compact ? "My Profile" : "Student Career Workspace",
                                    "Track verified placement status, inline offer & interview actions, matched drives, and upcoming deadlines.",
                                    heroActions));
+
+        if (!compact) {
+            const auto eligibility = ctx.store->eligibilityForVisibleDrives(email);
+            QSet<QString> appliedKeys;
+            int myApps = 0, offers = 0;
+            for (const Application &a : allApps) {
+                if (a.student != s.getName()) continue;
+                ++myApps;
+                appliedKeys.insert(a.driveKey());
+                if (a.stage() >= 3) ++offers;
+            }
+            int eligibleCount = 0;
+            for (const Company &d : ctx.store->drives()) {
+                if (d.getDriveStatus() != "Open" || !d.isApproved()) continue;
+                const QString key = Application::driveKey(d.getName(), d.getJobRole());
+                if (!appliedKeys.contains(key) && eligibility.value(key).isEmpty()) ++eligibleCount;
+            }
+            const bool hasResume = !resumePath().isEmpty() || !ctx.store->studentDocuments(email).isEmpty();
+            int filled = (!s.getName().isEmpty()) + (!s.getCourse().isEmpty()) + (s.cgpaValue() >= 0) +
+                         (!s.getRollNo().isEmpty()) + (!s.skillList().isEmpty()) +
+                         (s.testValue() >= 0) + hasResume + (!s.getEmail().isEmpty());
+            const int pct = qRound(100.0 * filled / 8);
+
+            auto *stats = new Theme::ResponsiveGrid(210, 14);
+            stats->addWidget(kpiCard(QString::number(eligibleCount), "Eligible Open Drives",
+                                     "Matched to your CGPA & branch",
+                                     eligibleCount > 0 ? QStringLiteral("Open Now") : QStringLiteral("Updated"), "success"));
+            stats->addWidget(kpiCard(QString::number(myApps), "Active Applications",
+                                     offers > 0 ? QString("%1 offer(s) extended").arg(offers) : QStringLiteral("Across campus drives"),
+                                     offers > 0 ? QStringLiteral("Offer Ready") : QStringLiteral("In Pipeline"),
+                                     offers > 0 ? "success" : "info"));
+            stats->addWidget(kpiCard(QString("%1%").arg(pct), "Profile Readiness",
+                                     s.isVerified() ? QStringLiteral("Verified by placement office") : QStringLiteral("Verification pending"),
+                                     s.isVerified() ? QStringLiteral("Verified") : QStringLiteral("Pending"),
+                                     s.isVerified() ? "success" : "warning"));
+            stats->addWidget(kpiCard(s.cgpaValue() >= 0 ? s.getCgpa() : QStringLiteral("—"), "Cumulative CGPA",
+                                     s.testValue() >= 0 ? QString("Online test: %1 / 100").arg(s.testValue()) : QStringLiteral("Online test pending"),
+                                     s.getStatus(), Theme::toneFor(s.getStatus())));
+            lay->addWidget(stats);
+        }
 
         auto *leftCol = new QWidget;
         auto *lv = new QVBoxLayout(leftCol);
