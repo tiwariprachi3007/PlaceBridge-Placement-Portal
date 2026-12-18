@@ -35,12 +35,10 @@ protected:
     void paintEvent(QPaintEvent *) override {
         if (data.isEmpty()) return;
         const Theme::Tokens colour = Theme::tokens();
-        const QColor text(colour.text);
-        const QColor muted(colour.textMuted);
-        const QColor accent(colour.accent);
-        const QColor border(colour.border);
-        QColor bar(colour.primary);
-        bar.setAlpha(palette().color(QPalette::Window).lightness() < 80 ? 150 : 70);
+        const bool glass = window() && window()->property("placementPortal").toBool();
+        const QColor text(glass ? QStringLiteral("#F8FAFC") : colour.text);
+        const QColor muted(glass ? QStringLiteral("#94A3B8") : colour.textMuted);
+        const QColor border(glass ? QStringLiteral("#2A3B55") : colour.border);
 
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing);
@@ -48,7 +46,9 @@ protected:
         for (const auto &d : data) maxV = qMax(maxV, d.second);
         const QRect r = rect().adjusted(8, 30, -8, -30);
         const int n = data.size(), gap = 18;
-        const int bw = qMax(6, (r.width() - gap * (n - 1)) / n);
+        const int bw = qMax(14, qMin(48, (r.width() - gap * (n - 1)) / n));
+        const int totalW = n * bw + (n - 1) * gap;
+        const int startX = r.left() + qMax(0, (r.width() - totalW) / 2);
         QFont f = font();
         f.setPixelSize(12);
 
@@ -63,21 +63,25 @@ protected:
 
         for (int i = 0; i < n; ++i) {
             const int v = data[i].second;
-            const int h = int(double(v) / maxV * r.height());
-            const QRect b(r.left() + i * (bw + gap), r.bottom() - h, bw, h);
-            const bool peak = (v == maxV);
+            const int h = v > 0 ? qMax(8, int(double(v) / maxV * r.height())) : 2;
+            const int x = startX + i * (bw + gap);
+            const QRect b(x, r.bottom() - h, bw, h);
+            const bool peak = (v == maxV && v > 0);
             p.setPen(Qt::NoPen);
-            p.setBrush(peak ? accent : bar);
-            p.drawRoundedRect(b, 8, 8);
+            QLinearGradient grad(b.topLeft(), b.bottomLeft());
+            grad.setColorAt(0.0, peak ? QColor("#2DD4BF") : QColor("#10B981"));
+            grad.setColorAt(1.0, QColor(16, 185, 129, 95));
+            p.setBrush(grad);
+            p.drawRoundedRect(b, 7, 7);
             f.setBold(true);
             p.setFont(f);
             p.setPen(text);
-            p.drawText(QRect(b.left() - 10, b.top() - 24, bw + 20, 20), Qt::AlignCenter,
+            p.drawText(QRect(x - 12, b.top() - 24, bw + 24, 20), Qt::AlignCenter,
                        QString::number(v) + (peak ? " ★" : ""));
             f.setBold(false);
             p.setFont(f);
             p.setPen(muted);
-            p.drawText(QRect(b.left() - 10, r.bottom() + 8, bw + 20, 20), Qt::AlignCenter,
+            p.drawText(QRect(x - 12, r.bottom() + 8, bw + 24, 20), Qt::AlignCenter,
                        data[i].first);
         }
     }
@@ -124,21 +128,35 @@ private:
                                    "Recruitment trends, compensation brackets, and official placement metrics.",
                                    { csvBtn, xlsxBtn, pdfBtn, previewBtn, txtBtn }));
 
+        auto makeGlassCard = [](const char *name) {
+            auto *f = new QFrame;
+            f->setObjectName(QString::fromLatin1(name));
+            f->setAttribute(Qt::WA_StyledBackground, true);
+            return f;
+        };
+        auto makeGlassStat = [&](const QString &t, const QString &v, const QString &n) {
+            auto *c = makeGlassCard("placementStatCard");
+            auto *bv = Theme::vbox(c, 20, 4);
+            bv->addWidget(Theme::label(t.toUpper(), "eyebrow"));
+            bv->addWidget(Theme::label(v, "statValue"));
+            bv->addWidget(Theme::label(n, "muted", nullptr, true));
+            return c;
+        };
         const int rate = students.isEmpty() ? 0 : qRound(100.0 * placed / students.size());
         auto *stats = new Theme::ResponsiveGrid(240);
-        stats->addWidget(Theme::statCard("Overall Placement Rate", QString("%1%").arg(rate),
-                                         QString("%1 of %2 registered students placed").arg(placed).arg(students.size())));
-        stats->addWidget(Theme::statCard("Median Compensation", QString::number(median, 'f', 1) + " LPA",
-                                         peak > 0 ? QString("Peak compensation: %1 (%2)").arg(Fmt::lpa(peak), peakCo) : QString("No drives yet")));
-        stats->addWidget(Theme::statCard("Offers Per Student",
-                                         students.isEmpty() ? "0.00" : QString::number(double(offers) / students.size(), 'f', 2),
-                                         QString("%1 offers across %2 applications").arg(offers).arg(apps.size())));
+        stats->addWidget(makeGlassStat("Overall Placement Rate", QString("%1%").arg(rate),
+                                       QString("%1 of %2 registered students placed").arg(placed).arg(students.size())));
+        stats->addWidget(makeGlassStat("Median Compensation", QString::number(median, 'f', 1) + " LPA",
+                                       peak > 0 ? QString("Peak compensation: %1 (%2)").arg(Fmt::lpa(peak), peakCo) : QString("No drives yet")));
+        stats->addWidget(makeGlassStat("Offers Per Student",
+                                       students.isEmpty() ? "0.00" : QString::number(double(offers) / students.size(), 'f', 2),
+                                       QString("%1 offers across %2 applications").arg(offers).arg(apps.size())));
         lay->addWidget(stats);
 
         // monthly trend + brackets
         auto *row = new Theme::ResponsiveGrid(420);
 
-        auto *trend = Theme::card();
+        auto *trend = makeGlassCard("placementGlassCard");
         auto *tv = Theme::vbox(trend, 22, 10);
         tv->addWidget(Theme::sectionHead("Placed Students by Branch", "Counted from the student records",
                                          Theme::pill("Official Records", "success")));
@@ -150,7 +168,7 @@ private:
         int b[4] = { 0, 0, 0, 0 };
         for (double v : pk) ++b[v < 5 ? 0 : (v < 8 ? 1 : (v < 12 ? 2 : 3))];
         const QStringList names = { "Below 5.0 LPA", "5.0 to 8.0 LPA (Standard Tier)", "8.0 to 12.0 LPA (Dream Tier)", "Above 12.0 LPA (Super Dream)" };
-        auto *br = Theme::card();
+        auto *br = makeGlassCard("placementGlassCard");
         auto *bv = Theme::vbox(br, 22, 16);
         bv->addWidget(Theme::sectionHead("Compensation Package Brackets", "Share of drives by CTC bracket"));
         for (int i = 0; i < 4; ++i) {
@@ -168,7 +186,7 @@ private:
         for (auto it = offersBy.begin(); it != offersBy.end(); ++it) top.append({ it.value(), it.key() });
         std::sort(top.begin(), top.end(), [](const auto &x, const auto &y) { return x.first > y.first; });
 
-        auto *pc = Theme::card();
+        auto *pc = makeGlassCard("placementGlassCard");
         auto *pv = Theme::vbox(pc, 22, 14);
         pv->addWidget(Theme::sectionHead("Top Recruiting Partners by Extended Offers", "Counted from the applications file.",
                                          Theme::pill("Official Records", "success")));
