@@ -58,7 +58,16 @@ class MainWindow : public QMainWindow {
     QPushButton *searchButtonWidget = nullptr;
     QLabel *pageTitleLabel = nullptr;
     QFrame *sidebarFrame = nullptr;
-    static constexpr int sidebarWidth = 208;
+    QLabel *studentDriveBadge = nullptr;
+    QLabel *recruiterCalBadge = nullptr;
+    QHash<QString, QLabel *> placementBadges;
+    QLabel *sideUserNameLabel = nullptr;
+    QLabel *sideUserMetaLabel = nullptr;
+    QLabel *pageCrumbSubLabel = nullptr;
+    bool isStudentSession = false;
+    bool isRecruiterSession = false;
+    bool isPlacementSession = false;
+    static constexpr int sidebarWidth = 224;
     QScrollArea *navigationScrollArea = nullptr;
     QHBoxLayout *topBarLayout = nullptr;
     QVBoxLayout *headerLayout = nullptr;
@@ -82,6 +91,9 @@ public:
         // Other tabs are rebuilt lazily the next time they are opened.
         connect(&store, &DataStore::changed, this, [this]() {
             refreshNotificationCount();
+            refreshStudentSidebar();
+            refreshRecruiterSidebar();
+            refreshPlacementSidebar();
             if (rebuildQueued || !pages) return;
             rebuildQueued = true;
             QTimer::singleShot(0, this, [this]() {
@@ -131,7 +143,15 @@ private:
     }
 
     QWidget *buildShell(const QString &displayName) {
+        isStudentSession = dynamic_cast<Student *>(session.get()) != nullptr;
+        isPlacementSession = dynamic_cast<PlacementOfficer *>(session.get()) != nullptr ||
+                             dynamic_cast<DepartmentCoordinator *>(session.get()) != nullptr;
+        isRecruiterSession = !isStudentSession && !isPlacementSession;
         auto *w = new QWidget;
+        w->setProperty("studentPortal", isStudentSession);
+        w->setProperty("recruiterPortal", isRecruiterSession);
+        w->setProperty("placementPortal", isPlacementSession);
+        w->setAttribute(Qt::WA_StyledBackground, true);
         auto *v = new QVBoxLayout(w);
         v->setContentsMargins(0, 0, 0, 0);
         v->setSpacing(0);
@@ -194,20 +214,76 @@ private:
 
         auto *group = new QButtonGroup(w);
         group->setExclusive(true);
+        studentDriveBadge = nullptr;
+        recruiterCalBadge = nullptr;
+        placementBadges.clear();
+        sideUserNameLabel = nullptr;
+        sideUserMetaLabel = nullptr;
         for (const QString &t : navTitles) {
             // "Settings" sits at the bottom of the sidebar, away from the
             // workspace pages, as it does in every tool this borrows from.
             if (t == "Settings") continue;
-            auto *b = Theme::button(t, "side");
+            QString label = t;
+            if (isRecruiterSession && t == "Calendar") label = QStringLiteral("Recruitment Calendar");
+            else if (isPlacementSession && t == "Reports") label = QStringLiteral("Reports & Analytics");
+            else if (isPlacementSession && t == "Activity") label = QStringLiteral("Activity & Audit Trail");
+            auto *b = Theme::button(label, "side");
             b->setMinimumHeight(34);
             b->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
-            b->setToolTip(QString("Open %1").arg(t));
+            b->setToolTip(QString("Open %1").arg(label));
             b->setAccessibleName(t + " tab");
             group->addButton(b);
             navButtons.append(b);
             navigation.append(b);
-            sideLayout->addWidget(b);
+            if (isStudentSession && t == "Drives") {
+                auto *driveRow = new QHBoxLayout;
+                driveRow->setContentsMargins(0, 0, 0, 0);
+                driveRow->setSpacing(6);
+                driveRow->addWidget(b, 1);
+                studentDriveBadge = new QLabel("0");
+                studentDriveBadge->setObjectName("sideDriveBadge");
+                studentDriveBadge->setAlignment(Qt::AlignCenter);
+                studentDriveBadge->setToolTip("Eligible open placement drives");
+                driveRow->addWidget(studentDriveBadge);
+                sideLayout->addLayout(driveRow);
+            } else if (isRecruiterSession && t == "Calendar") {
+                auto *calRow = new QHBoxLayout;
+                calRow->setContentsMargins(0, 0, 0, 0);
+                calRow->setSpacing(6);
+                calRow->addWidget(b, 1);
+                recruiterCalBadge = new QLabel;
+                recruiterCalBadge->setObjectName("sideCalendarBadge");
+                recruiterCalBadge->setAlignment(Qt::AlignCenter);
+                calRow->addWidget(recruiterCalBadge);
+                sideLayout->addLayout(calRow);
+            } else if (isPlacementSession && (t == "Drives" || t == "Calendar" || t == "Students" || t == "Companies" || t == "Applications")) {
+                auto *pRow = new QHBoxLayout;
+                pRow->setContentsMargins(0, 0, 0, 0);
+                pRow->setSpacing(6);
+                pRow->addWidget(b, 1);
+                auto *badge = new QLabel;
+                badge->setObjectName("sideCountBadge");
+                badge->setAlignment(Qt::AlignCenter);
+                placementBadges.insert(t, badge);
+                pRow->addWidget(badge);
+                sideLayout->addLayout(pRow);
+            } else {
+                sideLayout->addWidget(b);
+            }
             connect(b, &QPushButton::clicked, this, [this, t]() { navigate(t); });
+        }
+        if (isRecruiterSession) {
+            auto addRecruiterQuick = [&](const QString &text, const QString &tip) {
+                auto *btn = Theme::button(text, "side");
+                btn->setMinimumHeight(34);
+                btn->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+                btn->setToolTip(tip);
+                sideLayout->addWidget(btn);
+                connect(btn, &QPushButton::clicked, this, [this]() { navigate("Hiring Suite"); });
+            };
+            addRecruiterQuick("Talent Pool", "Browse & filter eligible candidates");
+            addRecruiterQuick("Candidate Sourcing", "View shortlisted & top comparison candidates");
+            addRecruiterQuick("Analytics & Reports", "Review recruitment funnel metrics");
         }
         sideLayout->addStretch();
 
@@ -231,7 +307,35 @@ private:
             navTitles.append("Settings");
         }
 
-        auto *helpRow = Theme::button("Shortcuts  F1", "link");
+        if (isStudentSession || isRecruiterSession || isPlacementSession) {
+            auto *userCard = new QFrame;
+            userCard->setObjectName("sideUserCard");
+            userCard->setAttribute(Qt::WA_StyledBackground, true);
+            auto *ucRow = new QHBoxLayout(userCard);
+            ucRow->setContentsMargins(10, 9, 10, 9);
+            ucRow->setSpacing(9);
+            const QString teamName = isRecruiterSession ? (session->getName() + " Campus Team") : displayName;
+            ucRow->addWidget(Theme::logo(Util::initialsOf(isRecruiterSession ? session->getName() : displayName), true, 30));
+            auto *ucText = new QVBoxLayout;
+            ucText->setSpacing(1);
+            sideUserNameLabel = new QLabel(teamName);
+            sideUserNameLabel->setObjectName("sideUserName");
+            const QString metaStr = isRecruiterSession ? (session->getName() + " · ● Active Drive")
+                                  : isPlacementSession ? (dynamic_cast<PlacementOfficer *>(session.get()) ? "Placement Director" : "Department Coordinator")
+                                                       : "Student";
+            sideUserMetaLabel = new QLabel(metaStr);
+            sideUserMetaLabel->setObjectName("sideUserMeta");
+            ucText->addWidget(sideUserNameLabel);
+            ucText->addWidget(sideUserMetaLabel);
+            ucRow->addLayout(ucText, 1);
+            sideLayout->addSpacing(6);
+            sideLayout->addWidget(userCard);
+            refreshStudentSidebar();
+            refreshRecruiterSidebar();
+            refreshPlacementSidebar();
+        }
+
+        auto *helpRow = Theme::button((isRecruiterSession || isPlacementSession) ? "Help & Support" : "Shortcuts  F1", "link");
         helpRow->setToolTip("Show the keyboard shortcuts");
         connect(helpRow, &QPushButton::clicked, this, [this]() { showShortcutHelp(); });
         sideLayout->addWidget(helpRow);
@@ -240,18 +344,51 @@ private:
         auto *header = new QFrame;
         header->setObjectName("topbar");
         header->setAttribute(Qt::WA_StyledBackground, true);
-        header->setFixedHeight(58);
+        header->setFixedHeight((isRecruiterSession || isPlacementSession) ? 62 : 58);
         topBarLayout = new QHBoxLayout(header);
         auto *topBar = topBarLayout;
         topBar->setContentsMargins(20, 0, 16, 0);
         topBar->setSpacing(10);
 
-        pageTitleLabel = new QLabel(navTitles.value(0));
-        pageTitleLabel->setObjectName("pageTitle");
-        topBar->addWidget(pageTitleLabel);
+        pageCrumbSubLabel = nullptr;
+        if (isRecruiterSession) {
+            auto *crumbBox = new QVBoxLayout;
+            crumbBox->setSpacing(1);
+            pageTitleLabel = new QLabel(QString("Recruiter Suite  /  Hiring Suite  /  %1 Campus Hiring").arg(session->getName()));
+            pageTitleLabel->setObjectName("pageTitle");
+            pageCrumbSubLabel = new QLabel(recruiterDriveSubline());
+            pageCrumbSubLabel->setObjectName("pageCrumb");
+            crumbBox->addWidget(pageTitleLabel);
+            crumbBox->addWidget(pageCrumbSubLabel);
+            topBar->addLayout(crumbBox);
+        } else if (isPlacementSession) {
+            auto *crumbBox = new QVBoxLayout;
+            crumbBox->setSpacing(1);
+            pageTitleLabel = new QLabel("Placement Office  /  Operations Dashboard");
+            pageTitleLabel->setObjectName("pageTitle");
+            pageCrumbSubLabel = new QLabel("Academic Season 2026-27 · Active Placement Operations");
+            pageCrumbSubLabel->setObjectName("pageCrumb");
+            crumbBox->addWidget(pageTitleLabel);
+            crumbBox->addWidget(pageCrumbSubLabel);
+            topBar->addLayout(crumbBox);
+        } else {
+            pageTitleLabel = new QLabel(navTitles.value(0));
+            pageTitleLabel->setObjectName("pageTitle");
+            topBar->addWidget(pageTitleLabel);
+        }
         topBar->addStretch();
 
-        auto *searchButton = Theme::button("Search  Ctrl+K", "soft");
+        auto *searchButton = Theme::button(
+            isRecruiterSession ? "Search candidates, resumes, test scores... (Ctrl+K)"
+            : isPlacementSession ? "Search drives, students, companies, applications... (Ctrl+K)"
+                                 : "Search  Ctrl+K", "soft");
+        if (isRecruiterSession) {
+            searchButton->setObjectName("recruiterSearchBtn");
+            searchButton->setMinimumWidth(280);
+        } else if (isPlacementSession) {
+            searchButton->setObjectName("placementSearchBtn");
+            searchButton->setMinimumWidth(290);
+        }
         searchButton->setToolTip("Search students, drives, applications and events");
         searchButton->setAccessibleName("Search");
         connect(searchButton, &QPushButton::clicked, this, [this]() { globalSearchDialog(); });
@@ -281,7 +418,7 @@ private:
         connect(themeButton, &QPushButton::clicked, this, [this]() { toggleTheme(); });
         topBar->addWidget(themeButton);
 
-        rolePillLabel = new QLabel(session->role());
+        rolePillLabel = new QLabel(isRecruiterSession ? (session->getName() + " Campus Hiring") : session->role());
         rolePillLabel->setObjectName("rolePill");
         topBar->addWidget(rolePillLabel);
         userNameLabel = new QLabel(displayName);
@@ -417,7 +554,89 @@ private:
     void syncNavigationSelection(int index) {
         if (index < 0 || index >= navButtons.size()) return;
         navButtons[index]->setChecked(true);
-        if (pageTitleLabel && index < navTitles.size()) pageTitleLabel->setText(navTitles[index]);
+        if (pageTitleLabel && index < navTitles.size()) {
+            if (isRecruiterSession && session) {
+                pageTitleLabel->setText(
+                    QString("Recruiter Suite  /  %1  /  %2 Campus Hiring").arg(navTitles[index], session->getName()));
+            } else if (isPlacementSession) {
+                const QString tabLabel = navTitles[index] == "Dashboard" ? QStringLiteral("Operations Dashboard") : navTitles[index];
+                pageTitleLabel->setText(QString("Placement Office  /  %1").arg(tabLabel));
+            } else {
+                pageTitleLabel->setText(navTitles[index]);
+            }
+        }
+    }
+
+    QString recruiterDriveSubline() const {
+        if (!session) return {};
+        for (const Company &d : store.drives()) {
+            if (d.getName() == session->getName()) {
+                return QString("%1  ·  %2  ·  drive on %3")
+                    .arg(d.getJobRole(), d.getPackageOffer(), Fmt::dateLong(d.date()));
+            }
+        }
+        return QStringLiteral("No drive scheduled yet.");
+    }
+
+    void refreshRecruiterSidebar() {
+        if (!isRecruiterSession || !session) return;
+        if (recruiterCalBadge) {
+            int count = 0;
+            const QDate today = QDate::currentDate();
+            for (const Event &e : store.events())
+                if (e.company == session->getName() && e.date >= today) ++count;
+            recruiterCalBadge->setText(count > 0 ? QString("%1 Today").arg(count) : QStringLiteral("0"));
+            recruiterCalBadge->setVisible(count > 0);
+        }
+        if (pageCrumbSubLabel) pageCrumbSubLabel->setText(recruiterDriveSubline());
+    }
+
+    void refreshPlacementSidebar() {
+        if (!isPlacementSession || placementBadges.isEmpty()) return;
+        const auto drives = store.drives();
+        const auto events = store.events();
+        const auto students = store.students();
+        const auto apps = store.applications();
+        int activeDrives = 0;
+        QSet<QString> partners;
+        for (const Company &d : drives) {
+            partners.insert(d.getName());
+            if (d.getDriveStatus() != "Completed") ++activeDrives;
+        }
+        int upcomingEvents = 0;
+        const QDate today = QDate::currentDate();
+        for (const Event &e : events) if (e.date >= today) ++upcomingEvents;
+
+        if (auto *l = placementBadges.value("Drives")) l->setText(QString("%1 Active").arg(activeDrives));
+        if (auto *l = placementBadges.value("Calendar")) l->setText(QString("%1 Today").arg(upcomingEvents));
+        if (auto *l = placementBadges.value("Students")) l->setText(QString::number(students.size()));
+        if (auto *l = placementBadges.value("Companies")) l->setText(QString("%1 Partners").arg(partners.size()));
+        if (auto *l = placementBadges.value("Applications")) l->setText(QString::number(apps.size()));
+    }
+
+    // Updates the student sidebar eligible-drive badge and bottom user card.
+    void refreshStudentSidebar() {
+        if (!isStudentSession || !session) return;
+        const auto student = store.findStudent(session->getEmail());
+        if (studentDriveBadge) {
+            const auto eligibility = store.eligibilityForVisibleDrives(session->getEmail());
+            const QSet<QString> applied = student ? store.appliedDriveKeys(student->getName()) : QSet<QString>{};
+            int eligibleCount = 0;
+            for (const Company &d : store.drives()) {
+                if (d.getDriveStatus() != "Open" || !d.isApproved()) continue;
+                const QString key = Application::driveKey(d.getName(), d.getJobRole());
+                if (!applied.contains(key) && eligibility.value(key).isEmpty()) ++eligibleCount;
+            }
+            studentDriveBadge->setText(QString::number(eligibleCount));
+            studentDriveBadge->setVisible(eligibleCount > 0);
+        }
+        if (student && sideUserNameLabel && sideUserMetaLabel) {
+            sideUserNameLabel->setText(student->getName());
+            const QString cgpaText = student->cgpaValue() >= 0
+                ? QString("CGPA %1  ·  %2").arg(student->getCgpa(), student->getStatus())
+                : student->getStatus();
+            sideUserMetaLabel->setText(cgpaText);
+        }
     }
 
     // Re-reads the unread count from the store; only called when the data changed.
@@ -456,12 +675,23 @@ private:
                 QString("navigation/%1/visible").arg(session->role()), true).toBool();
             sidebarFrame->setVisible(wanted && !veryCompact);
         }
-        if (searchButtonWidget)
-            searchButtonWidget->setText(compact ? QStringLiteral("Search") : "Search  Ctrl+K");
+        if (searchButtonWidget) {
+            if (isRecruiterSession) {
+                searchButtonWidget->setText(compact ? QStringLiteral("Search")
+                    : QStringLiteral("Search candidates, resumes, test scores... (Ctrl+K)"));
+                searchButtonWidget->setMinimumWidth(compact ? 0 : 280);
+            } else if (isPlacementSession) {
+                searchButtonWidget->setText(compact ? QStringLiteral("Search")
+                    : QStringLiteral("Search drives, students, companies, applications... (Ctrl+K)"));
+                searchButtonWidget->setMinimumWidth(compact ? 0 : 290);
+            } else {
+                searchButtonWidget->setText(compact ? QStringLiteral("Search") : "Search  Ctrl+K");
+            }
+        }
         if (rolePillLabel) rolePillLabel->setVisible(!compact);
-        if (userNameLabel) userNameLabel->setVisible(!compact);
+        if (userNameLabel) userNameLabel->setVisible(!compact && !isStudentSession && !isRecruiterSession && !isPlacementSession);
         if (avatarLabel) avatarLabel->setVisible(!veryCompact);
-        if (themeButton) themeButton->setVisible(!veryCompact);
+        if (themeButton) themeButton->setVisible(!veryCompact && !isStudentSession && !isRecruiterSession && !isPlacementSession);
         updateNotificationLabel();
     }
 
@@ -570,6 +800,15 @@ protected:
         searchButtonWidget = nullptr;
         pageTitleLabel = nullptr;
         sidebarFrame = nullptr;
+        studentDriveBadge = nullptr;
+        recruiterCalBadge = nullptr;
+        placementBadges.clear();
+        sideUserNameLabel = nullptr;
+        sideUserMetaLabel = nullptr;
+        pageCrumbSubLabel = nullptr;
+        isStudentSession = false;
+        isRecruiterSession = false;
+        isPlacementSession = false;
         navigationScrollArea = nullptr;
         topBarLayout = nullptr;
         headerLayout = nullptr;
