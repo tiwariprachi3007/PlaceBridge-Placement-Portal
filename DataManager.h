@@ -537,8 +537,8 @@ class DataStore : public QObject {
 
     bool insertStudent(const Student &student) {
         QSqlQuery q(db);
-        q.prepare("INSERT INTO students(name,email,course,cgpa,status,roll_no,skills,test_score) "
-                  "VALUES(?,?,?,?,?,?,?,?)");
+        q.prepare("INSERT INTO students(name,email,course,cgpa,status,roll_no,skills,test_score,verified) "
+                  "VALUES(?,?,?,?,?,?,?,?,?)");
         q.addBindValue(student.getName());
         q.addBindValue(student.getEmail().trimmed().toLower());
         q.addBindValue(student.getCourse());
@@ -547,6 +547,7 @@ class DataStore : public QObject {
         q.addBindValue(student.getRollNo());
         q.addBindValue(student.getSkills());
         q.addBindValue(student.getTestScore());
+        q.addBindValue((student.isVerified() || student.isPlaced()) ? 1 : 0);
         return q.exec() || reportQueryError(q, "Inserting student");
     }
 
@@ -1323,7 +1324,7 @@ public:
         closeOther.addBindValue(role);
         const bool closed = closeOther.exec();
         QSqlQuery placed(db);
-        placed.prepare("UPDATE students SET status='Placed' WHERE email=?");
+        placed.prepare("UPDATE students SET status='Placed', verified=1 WHERE email=?");
         placed.addBindValue(studentEmail);
         if (!closed || !placed.exec() || !db.commit()) {
             db.rollback();

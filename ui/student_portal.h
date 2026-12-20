@@ -123,10 +123,11 @@ private:
                                      offers > 0 ? QString("%1 offer(s) extended").arg(offers) : QStringLiteral("Across campus drives"),
                                      offers > 0 ? QStringLiteral("Offer Ready") : QStringLiteral("In Pipeline"),
                                      offers > 0 ? "success" : "info"));
+            const bool profileVerified = s.isVerified() || s.isPlaced();
             stats->addWidget(kpiCard(QString("%1%").arg(pct), "Profile Readiness",
-                                     s.isVerified() ? QStringLiteral("Verified by placement office") : QStringLiteral("Verification pending"),
-                                     s.isVerified() ? QStringLiteral("Verified") : QStringLiteral("Pending"),
-                                     s.isVerified() ? "success" : "warning"));
+                                     profileVerified ? QStringLiteral("Verified by placement office") : QStringLiteral("Verification pending"),
+                                     profileVerified ? QStringLiteral("Verified") : QStringLiteral("Pending"),
+                                     profileVerified ? "success" : "warning"));
             stats->addWidget(kpiCard(s.cgpaValue() >= 0 ? s.getCgpa() : QStringLiteral("—"), "Cumulative CGPA",
                                      s.testValue() >= 0 ? QString("Online test: %1 / 100").arg(s.testValue()) : QStringLiteral("Online test pending"),
                                      s.getStatus(), Theme::toneFor(s.getStatus())));
@@ -174,8 +175,9 @@ private:
         auto *meta = Theme::label(s.getCourse() + (s.getRollNo().isEmpty() ? "" : "  ·  Roll No " + s.getRollNo()), "muted", nullptr, true);
         meta->setAlignment(Qt::AlignCenter);
         v->addWidget(meta);
-        v->addWidget(Theme::pill(s.isVerified() ? "Profile Verified" : "Verification Pending",
-                                 s.isVerified() ? "success" : "warning"), 0, Qt::AlignHCenter);
+        const bool profileVerified = s.isVerified() || s.isPlaced();
+        v->addWidget(Theme::pill(profileVerified ? "Profile Verified" : "Verification Pending",
+                                 profileVerified ? "success" : "warning"), 0, Qt::AlignHCenter);
         v->addWidget(Theme::divider());
 
         auto fact = [&](const QString &k, QWidget *val) {
@@ -201,7 +203,7 @@ private:
         const bool hasSkills = !skills.isEmpty();
         const bool hasResume = !resume.isEmpty() || !ctx.store->studentDocuments(email).isEmpty();
         const bool hasPortfolio = !s.getProjects().trimmed().isEmpty() || !s.getLinks().trimmed().isEmpty();
-        const bool isVerified = s.isVerified();
+        const bool isVerified = s.isVerified() || s.isPlaced();
 
         int filled = 0;
         filled += !s.getName().isEmpty();
