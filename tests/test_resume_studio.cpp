@@ -178,9 +178,15 @@ private slots:
         QVERIFY(qAbs(zoomedName.charFormat().fontPointSize() - 26.25) < 0.1);
         zoom->setCurrentText("100%");
 
-        const auto projectSections = sectionNav->findItems("Projects", Qt::MatchExactly);
-        QVERIFY(!projectSections.isEmpty());
-        sectionNav->setCurrentItem(projectSections.first());
+        QListWidgetItem *projectSection = nullptr;
+        for (int row = 0; row < sectionNav->count(); ++row) {
+            if (sectionNav->item(row)->data(Qt::AccessibleTextRole).toString() == "Projects") {
+                projectSection = sectionNav->item(row);
+                break;
+            }
+        }
+        QVERIFY(projectSection);
+        sectionNav->setCurrentItem(projectSection);
         bool added = false;
         QTimer::singleShot(0, [&]() {
             auto *dialog = dynamic_cast<ResumeRecordDialog *>(QApplication::activeModalWidget());
@@ -239,10 +245,18 @@ private slots:
         QVERIFY(workspace->layout()->indexOf(workspaceDivider) >= 0);
         QVERIFY(workspace->layout()->indexOf(editor) >= 0);
         QCOMPARE(sectionNav->count(), 8);
-        for (int row = 0; row < sectionNav->count(); ++row)
+        const QStringList sectionNames = {
+            "Personal Information", "Career Summary", "Education", "Technical Skills",
+            "Projects", "Experience", "Certifications & Achievements", "Activities"
+        };
+        for (int row = 0; row < sectionNav->count(); ++row) {
             QCOMPARE(sectionNav->item(row)->sizeHint().height(), 54);
+            QVERIFY(sectionNav->item(row)->text().isEmpty());
+            QCOMPARE(sectionNav->item(row)->data(Qt::AccessibleTextRole).toString(),
+                     sectionNames[row]);
+            QVERIFY(sectionNav->itemWidget(sectionNav->item(row)));
+        }
         QCOMPARE(sectionProgress->value(), 33);
-        QVERIFY(sectionNav->itemWidget(sectionNav->item(0)));
 
         page.resize(1360, 820);
         page.show();

@@ -575,7 +575,8 @@ private:
                                  QWidget *page) {
             sectionTitles.append(heading);
             sectionDescriptions.append(description);
-            auto *item = new QListWidgetItem(heading);
+            auto *item = new QListWidgetItem;
+            item->setData(Qt::AccessibleTextRole, heading);
             item->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
             item->setSizeHint(QSize(0, 54));
             const int index = sectionNav->count();

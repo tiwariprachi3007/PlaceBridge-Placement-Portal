@@ -14,55 +14,63 @@
 
 ## 📌 Overview
 
-**PlaceBridge** is an enterprise-grade desktop application designed to bridge the gap between academic institutions, students, and corporate recruiters during campus placement drives. 
+**PlaceBridge** is a desktop application for students, recruiters, department coordinators, and placement officers to manage campus recruitment from a shared, persistent source of placement records.
 
-Developed as an Object-Oriented Programming (OOP) project, PlaceBridge provides an end-to-end recruitment pipeline with strict role-based access control, real-time analytics, automated eligibility validation, conflict-aware scheduling, and an integrated Resume Studio.
+Built with C++17 and Qt Widgets, it includes role-based workflows for drive eligibility, applications, interviews, offers, document management, and placement analytics.
 
 ---
 
-## 🖼️ Application Preview
+## 🖼️ Application Screenshots
 
 <div align="center">
 
-### 1. Welcome & Authentication Portal
-*Role-aware landing with live institutional metrics & secure authentication*
+### 1. Welcome & Authentication
+*Role-aware landing page and secure sign-in*
 ![Login Screen](docs/screenshots/login.png)
 
 <br/>
 
-### 2. Placement Officer (Admin) Dashboard
-*Complete drive oversight, candidate approval pipelines, company verification & analytics*
+### 2. Placement Officer Dashboard
+*Filterable placement KPIs, branch and CTC analytics, recruitment funnel, offer tracking, and at-risk students*
 ![Admin Dashboard](docs/screenshots/admin-dashboard.png)
 
 <br/>
 
-### 3. Student Portal & Opportunity Hub
-*Personalized drive discovery, tier-based eligibility tracking, interviews & application status*
+### 3. Student Portal
+*Personalized opportunities, application progress, and placement status*
 ![Student Portal](docs/screenshots/student-portal.png)
 
 <br/>
 
-### 4. Interactive Resume Studio
-*Real-time ATS resume scoring, multi-section builder & instant PDF export*
+### 4. Resume Studio
+*Section-based resume builder, live preview, readiness score, and PDF export*
 ![Resume Studio](docs/screenshots/resume-studio.png)
 
 <br/>
 
-### 5. Placement Analytics & Institutional Reports
-*Real-time placement rates, branch breakdown charts & compensation brackets*
+### 5. Interview Prep
+*Company-wise question bank and persistent preparation checklist*
+![Interview Prep](docs/screenshots/interview-prep.png)
+
+<br/>
+
+### 6. Placement Reports
+*Placement rates, branch breakdowns, compensation brackets, and data exports*
 ![Placement Reports & Analytics](docs/screenshots/reports-analytics.png)
 
 </div>
+
+*Screenshots use the application's seeded demonstration records; displayed metrics are calculated from those records.*
 
 ---
 
 ## ✨ Key Features & Capabilities
 
 ### 👥 1. Role-Based Access Control (4 Roles)
-- **Placement Office (Admin)**: Approve recruiter drives, verify student credentials, publish institute-wide announcements, audit security logs, and export placement reports.
+- **Placement Office (Admin)**: Review actual placement metrics, filter by academic year, branch, and drive tier, monitor recruitment stages and at-risk students, approve recruiter drives, and export reports.
 - **Department Coordinator**: Filter and review candidates within their assigned branch, monitor academic compliance, and issue branch-specific notices.
-- **Corporate Recruiter**: Create drive listings with customized eligibility criteria (CGPA, backlogs, branch, CTC brackets), browse and filter the talent pool, manage selection rounds, score candidates, and export shortlists or a recruitment-funnel CSV report.
-- **Student**: Explore eligible drives, track application status across rounds, manage profile records, and accept/decline placement offers.
+- **Corporate Recruiter**: Post roles with eligibility criteria, review and bulk-update candidate stages, schedule interviews with conflict checks, preview offer rollouts, and export shortlists.
+- **Student**: Review eligible drives and Quick Apply requirements, follow applications and offer decisions, manage documents and resume versions, and prepare with company-wise interview questions.
 
 ### 🎯 2. Intelligent Drive & Placement Management
 - **Tier-based Placement Policy**: Support for Regular, Dream, and Super Dream tiers with configurable max-offer limits.
@@ -74,9 +82,11 @@ Developed as an Object-Oriented Programming (OOP) project, PlaceBridge provides 
 - Interactive live resume builder with support for **Modern**, **Classic**, and **Minimalist** templates.
 - Section management: Education, Technical Skills, Projects, Experience, and Certifications.
 - Direct **PDF Export** using native Qt PrintSupport.
+- Student document vault for resumes, academic records, supporting documents, and offer letters.
+- Interview preparation checklist with progress tracking and company-specific practice questions.
 
 ### 📊 4. Real-Time Placement Analytics & Reporting
-- Visual interactive bar charts & distribution curves (placement rates, branch distributions, CTC brackets).
+- Filterable placement KPIs, branch-normalized analytics, compensation brackets, an interactive recruitment funnel, and offer tracking.
 - Multi-format data export: **PDF**, **CSV**, and **XLSX**.
 
 ### 🔍 5. Productivity & Global Navigation
@@ -182,8 +192,8 @@ classDiagram
 
 ```powershell
 # 1. Clone repository
-git clone https://github.com/tiwariprachi3007/PlaceBridge---a-campus-placement-management-system.git
-cd PlaceBridge---a-campus-placement-management-system
+git clone https://github.com/tiwariprachi3007/PlaceBridge-Placement-Portal.git
+cd PlaceBridge-Placement-Portal
 
 # 2. Configure build with CMake
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
@@ -214,7 +224,7 @@ Use these pre-loaded accounts to test different roles:
 
 ## 🧪 Testing & Verification
 
-The project includes unit tests and whole-UI integration tests built with **QtTest**:
+The project includes domain, login, page/workflow, and Resume Studio tests built with **QtTest**:
 
 ```powershell
 ctest --test-dir build --output-on-failure
