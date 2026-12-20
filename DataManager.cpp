@@ -95,8 +95,7 @@ int FileRepository::count() const { return rows().size(); }
 QVector<BranchStat> PlacementStats::byBranch(const QVector<Student> &students) {
     QMap<QString, BranchStat> grouped;
     for (const Student &student : students) {
-        const QString branch = student.branch().trimmed().isEmpty()
-                                   ? QStringLiteral("Unassigned") : student.branch().trimmed();
+        const QString branch = normalizeBranchName(student.branch());
         BranchStat &stat = grouped[branch];
         stat.branch = branch;
         ++stat.total;
@@ -108,6 +107,16 @@ QVector<BranchStat> PlacementStats::byBranch(const QVector<Student> &students) {
 }
 
 QString PlacementStats::chartLabel(const QString &branch) {
+    const QString normalized = normalizeBranchName(branch);
+    if (branch.trimmed().startsWith("B.Tech", Qt::CaseInsensitive)) {
+        if (normalized == "B.Tech CSE") return "CSE";
+        if (normalized == "B.Tech IT") return "IT";
+        if (normalized == "B.Tech ECE") return "ECE";
+        if (normalized == "B.Tech Electrical") return "EE";
+        if (normalized == "B.Tech Mechanical") return "ME";
+        if (normalized == "B.Tech Civil") return "CE";
+        if (normalized == "B.Tech Chemical") return "CHE";
+    }
     if (branch.size() <= 11) return branch;
     QString initials;
     for (const QString &word : branch.split(' ', Qt::SkipEmptyParts))

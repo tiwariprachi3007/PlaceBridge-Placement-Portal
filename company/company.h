@@ -26,19 +26,28 @@ private:                                                                        
     QString jobDescription;
     QString eligibility;
     QString rounds;
+    QString applicationDeadline;
+    QString branchQuotas;
+    int maxBacklogs = 0;
+    int minTestScore = -1;
+    bool verifiedResumeRequired = false;
     bool approved = true;
 
 public:
     Company(QString companyName, QString email, QString jobRole, QString packageOffer,                         //constructor:initializes company objects with company and recruitment drive details
             QString driveStatus = "Open", QString driveDate = "", QString minCgpa = "",
             QString allowedBranches = "", QString jobDescription = "",
-            QString eligibility = "", QString rounds = "")
+            QString eligibility = "", QString rounds = "", QString applicationDeadline = "",
+            int maxBacklogs = 0, int minTestScore = -1,
+            bool verifiedResumeRequired = false, QString branchQuotas = "")
         : User(std::move(companyName), std::move(email)),
           jobRole(std::move(jobRole)), packageOffer(std::move(packageOffer)),
           driveStatus(std::move(driveStatus)), driveDate(std::move(driveDate)),
           minCgpa(std::move(minCgpa)), allowedBranches(std::move(allowedBranches)),
           jobDescription(std::move(jobDescription)), eligibility(std::move(eligibility)),
-          rounds(std::move(rounds)) {}
+          rounds(std::move(rounds)), applicationDeadline(std::move(applicationDeadline)),
+          branchQuotas(std::move(branchQuotas)), maxBacklogs(maxBacklogs),
+          minTestScore(minTestScore), verifiedResumeRequired(verifiedResumeRequired) {}
 
     QString role() const override { return "Company"; }                                                        //runtime polymorphism : overrides virtual function inherited from user class 
     Permissions::Role accountRole() const override { return Permissions::Role::Recruiter; }                     //the override keyword confirms the derived class is overriding a virtual function from its base class
@@ -61,6 +70,16 @@ public:
     void setEligibility(const QString &value) { eligibility = value; }
     QString getRounds() const { return rounds; }
     void setRounds(const QString &value) { rounds = value; }
+    QString getApplicationDeadline() const { return applicationDeadline; }
+    void setApplicationDeadline(const QString &value) { applicationDeadline = value; }
+    int getMaxBacklogs() const { return maxBacklogs; }
+    void setMaxBacklogs(int value) { maxBacklogs = value; }
+    int getMinTestScore() const { return minTestScore; }
+    void setMinTestScore(int value) { minTestScore = value; }
+    bool requiresVerifiedResume() const { return verifiedResumeRequired; }
+    void setVerifiedResumeRequired(bool value) { verifiedResumeRequired = value; }
+    QString getBranchQuotas() const { return branchQuotas; }
+    void setBranchQuotas(const QString &value) { branchQuotas = value; }
     bool isApproved() const { return approved; }
     void setApproved(bool value) { approved = value; }
 
@@ -68,13 +87,29 @@ public:
         if (allowedBranches.trimmed().isEmpty()) return true;
         const QStringList allowed = allowedBranches.split(',', Qt::SkipEmptyParts);
         for (const QString &item : allowed)
-            if (item.trimmed().compare(branch.trimmed(), Qt::CaseInsensitive) == 0) return true;
+            if (normalizeBranchName(item) == normalizeBranchName(branch)) return true;
         return false;
+    }
+
+    int branchQuotaFor(const QString &branch) const {
+        for (const QString &entry : branchQuotas.split(';', Qt::SkipEmptyParts)) {
+            const int separator = entry.lastIndexOf(':');
+            if (separator <= 0 ||
+                normalizeBranchName(entry.left(separator)) != normalizeBranchName(branch))
+                continue;
+            bool ok = false;
+            const int quota = entry.mid(separator + 1).trimmed().toInt(&ok);
+            return ok && quota >= 0 ? quota : -1;
+        }
+        return -1;
     }
 
     double lpa() const { return Util::parseLpa(packageOffer); }
     double minCgpaValue() const { bool ok = false; double v = minCgpa.toDouble(&ok); return ok ? v : 0.0; }
     QDate date() const { return QDate::fromString(driveDate, "yyyy-MM-dd"); }
+    QDate applicationDeadlineDate() const {
+        return QDate::fromString(applicationDeadline, "yyyy-MM-dd");
+    }
     QString initials() const { return Util::initialsOf(name); }
 
     QString toRecord() const {

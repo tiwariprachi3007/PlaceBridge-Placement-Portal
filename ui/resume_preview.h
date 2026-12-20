@@ -16,7 +16,7 @@
 
 class ResumeDocumentRenderer {
 public:
-    static QString html(const ResumeData &resume) {
+    static QString html(const ResumeData &resume, int zoomPercent = 100) {
         const QString templateName = resume.templateName == "Classic" ? "classic"
                                    : resume.templateName == "Minimal" ? "minimal" : "modern";
         const QString templateStyle = templateName == "classic"
@@ -92,10 +92,28 @@ public:
         hasContent |= addSimpleItems(output, "Extracurricular Activities", resume.activities);
         if (!hasContent) output += "<p class=\"empty\">Add resume details in the editor to build your preview.</p>";
         output += "</body></html>";
-        return output;
+        return zoomPercent == 100 ? output : scaledFontSizes(output, zoomPercent);
     }
 
 private:
+    static QString scaledFontSizes(const QString &html, int zoomPercent) {
+        const QRegularExpression pattern("(font-size\\s*:\\s*)([0-9]+(?:\\.[0-9]+)?)(pt|px)");
+        QRegularExpressionMatchIterator matches = pattern.globalMatch(html);
+        QString scaled;
+        int offset = 0;
+        const double scale = qBound(50, zoomPercent, 150) / 100.0;
+        while (matches.hasNext()) {
+            const QRegularExpressionMatch match = matches.next();
+            scaled += html.mid(offset, match.capturedStart() - offset);
+            scaled += match.captured(1) +
+                      QString::number(match.captured(2).toDouble() * scale, 'f', 1) +
+                      match.captured(3);
+            offset = match.capturedEnd();
+        }
+        scaled += html.mid(offset);
+        return scaled;
+    }
+
     static QString escape(const QString &value) {
         QString text = value.toHtmlEscaped();
         text.replace("\r\n", "\n");

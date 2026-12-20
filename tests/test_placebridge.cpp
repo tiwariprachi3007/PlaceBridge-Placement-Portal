@@ -6,6 +6,7 @@
 #include "placement_officer.h"
 
 #include <QtTest>
+#include <QTemporaryDir>
 
 class PlaceBridgeTests : public QObject {
     Q_OBJECT
@@ -18,6 +19,17 @@ private slots:
         QCOMPARE(student.branch(), QString("Computer Science"));
         QCOMPARE(student.cgpaValue(), 8.5);
         QCOMPARE(student.skillList(), QStringList({ "C++", "SQL" }));
+    }
+
+    void studentBranchesPersistNormalized() {
+        DataStore store(":memory:");
+        store.setActor("officer@placebridge.edu");
+        const Student candidate("Branch Check", "branch.check@example.edu",
+                                "B.Tech Computer Science", "8.0", "Registered", "NORM-001");
+        QVERIFY(store.addStudent(candidate));
+        const auto saved = store.findStudent(candidate.getEmail());
+        QVERIFY(saved.has_value());
+        QCOMPARE(saved->getCourse(), QString("B.Tech CSE"));
     }
 
     void companyDomain() {
@@ -107,6 +119,87 @@ private slots:
         QVERIFY(PlacementPolicy::eligibilityReason(student, superDream, 0, 2026, 1, 2, today, 2).isEmpty());
     }
 
+    void recruiterInterviewOfferWorkflowPersists() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString databasePath = directory.filePath("recruiter-workflow.sqlite");
+        const QString studentName = "Rahul Sharma";
+        const QString studentEmail = "rahul.sharma@placebridge.edu";
+        const QString company = "Accenture";
+        const QString role = "Technology Consultant";
+        const QDate interviewDate = QDate::currentDate().addDays(730);
+
+        {
+            DataStore store(databasePath);
+            store.setActor("officer@placebridge.edu");
+            QVERIFY(store.updateApplicationStatus(studentName, company, role, "Applied"));
+            store.setActor("recruiter@accenture.com");
+            QVERIFY(store.transitionApplicationStatus(studentName, company, role, "Shortlisted"));
+
+            Event technical;
+            technical.date = interviewDate;
+            technical.time = "10:00";
+            technical.title = "Interview: " + studentName;
+            technical.type = "Interview";
+            technical.detail = role + " · Technical · Online";
+            technical.company = company;
+            technical.state = "Confirmed";
+            technical.candidateEmail = studentEmail;
+            technical.role = role;
+            technical.interviewStage = "Technical";
+            technical.mode = "Online";
+            technical.panel = "Workflow Panel A";
+            technical.durationMinutes = 45;
+            QVERIFY(store.addEvent(technical));
+
+            qint64 technicalId = 0;
+            for (const Event &event : store.events())
+                if (event.candidateEmail == studentEmail &&
+                    event.interviewStage == "Technical") technicalId = event.id;
+            QVERIFY(technicalId > 0);
+            QVERIFY(store.updateInterviewEventState(technicalId, "Completed"));
+
+            Event hr = technical;
+            hr.date = interviewDate.addDays(1);
+            hr.time = "11:00";
+            hr.detail = role + " · HR · Online";
+            hr.interviewStage = "HR";
+            hr.panel = "Workflow Panel B";
+            QVERIFY(store.addEvent(hr));
+            qint64 hrId = 0;
+            for (const Event &event : store.events())
+                if (event.candidateEmail == studentEmail && event.interviewStage == "HR")
+                    hrId = event.id;
+            QVERIFY(hrId > 0);
+            QVERIFY(store.updateInterviewEventState(hrId, "Completed"));
+            QVERIFY(store.offerEligibilityReasons(studentEmail, company, role).isEmpty());
+            QVERIFY(store.extendOffers({ Application{ studentName, company, role,
+                                                       "Interview Completed" } }));
+
+            bool offerPersisted = false;
+            for (const Application &application : store.applications()) {
+                if (application.student != studentName || application.company != company ||
+                    application.role != role) continue;
+                QCOMPARE(application.status, QString("Offer Extended"));
+                QCOMPARE(application.offerCtc, QString("8.0 LPA"));
+                offerPersisted = true;
+            }
+            QVERIFY(offerPersisted);
+        }
+
+        DataStore reopened(databasePath);
+        reopened.setActor("recruiter@accenture.com");
+        bool offerSurvivedRestart = false;
+        for (const Application &application : reopened.applications())
+            if (application.student == studentName && application.company == company &&
+                application.role == role && application.status == "Offer Extended")
+                offerSurvivedRestart = true;
+        QVERIFY(offerSurvivedRestart);
+        const auto history = reopened.applicationHistory(studentName, company, role);
+        QVERIFY(history.size() >= 5);
+        QCOMPARE(history.last().status, QString("Offer Extended"));
+    }
+
     // ---- analytics ----------------------------------------------------------------------
     void placementStatistics() {
         const QVector<Student> students = {
@@ -117,10 +210,15 @@ private slots:
         };
         const QVector<BranchStat> branches = PlacementStats::byBranch(students);
         QCOMPARE(branches.size(), 3);
-        QCOMPARE(branches[0].branch, QString("Computer Science"));   // alphabetical
+        QCOMPARE(branches[0].branch, QString("B.Tech CSE"));         // aliases are merged
         QCOMPARE(branches[0].total, 2);
         QCOMPARE(branches[0].placed, 1);
         QCOMPARE(branches[0].percent(), 50);
+        QCOMPARE(normalizeBranchName("Btech CS"), QString("B.Tech CSE"));
+        QCOMPARE(normalizeBranchName("B.Tech Computer Science"), QString("B.Tech CSE"));
+        QVERIFY(Company("Acme", "", "Developer", "10 LPA", "Open", "", "7.0", "B.Tech CS")
+                    .allowsBranch("Computer Science"));
+        QCOMPARE(PlacementStats::chartLabel("B.Tech CSE"), QString("CSE"));
         QCOMPARE(PlacementStats::placementRatePercent(students), 50);
         QCOMPARE(PlacementStats::placementRatePercent({}), 0);
         QCOMPARE(PlacementStats::chartLabel("Computer Science"), QString("CS"));
@@ -291,7 +389,7 @@ private slots:
         const QVector<Student> branchStudents = store.students();
         QVERIFY(!branchStudents.isEmpty());
         for (const Student &student : branchStudents)
-            QVERIFY(student.getCourse().contains("Information Technology", Qt::CaseInsensitive));
+            QCOMPARE(student.getCourse(), QString("B.Tech IT"));
         QVERIFY(!store.findStudent("rahul.sharma@placebridge.edu").has_value());
         QVERIFY(!store.addStudent(Student("Blocked", "blocked@example.edu",
             "B.Tech Information Technology", "8.0", "Registered", "BLOCKED1", "", "")));
@@ -300,8 +398,14 @@ private slots:
         QVERIFY(store.students().size() == 1);
         QVERIFY(!store.removeStudent(added.getEmail()));
         store.setActor("officer@placebridge.edu");
-        const Event conflictingInterview{ QDate(2026, 11, 15), "10:00", "Google panel",
-            "Interview", "Panel", "Google", "Scheduled" };
+        Event conflictingInterview;
+        conflictingInterview.date = QDate(2026, 11, 15);
+        conflictingInterview.time = "10:00";
+        conflictingInterview.title = "Google panel";
+        conflictingInterview.type = "Interview";
+        conflictingInterview.detail = "Panel";
+        conflictingInterview.company = "Google";
+        conflictingInterview.state = "Scheduled";
         QVERIFY(!store.interviewConflictReason(conflictingInterview).isEmpty());
         QVERIFY(!store.addEvent(conflictingInterview));
         const Application application{ added.getName(), "Example Corp", "Engineer", "Applied" };
@@ -344,8 +448,14 @@ private slots:
         }
         QVERIFY(driveDetailsPersisted);
         store.setActor("recruiter@accenture.com");
-        QVERIFY(store.addDrive(Company("Accenture", "", "Data Engineer", "11 LPA", "Open",
-            QDate::currentDate().addDays(20).toString("yyyy-MM-dd"), "7.0")));
+        Company postedRole("Accenture", "", "Data Engineer", "11 LPA", "Open",
+            QDate::currentDate().addDays(20).toString("yyyy-MM-dd"), "7.0", "Computer Science");
+        postedRole.setApplicationDeadline(QDate::currentDate().addDays(10).toString("yyyy-MM-dd"));
+        postedRole.setMaxBacklogs(1);
+        postedRole.setMinTestScore(70);
+        postedRole.setVerifiedResumeRequired(true);
+        postedRole.setBranchQuotas("Computer Science:3");
+        QVERIFY(store.addDrive(postedRole));
         bool pendingApproval = false;
         for (const Company &drive : store.drives())
             if (drive.getJobRole() == "Data Engineer") pendingApproval = !drive.isApproved();
@@ -353,6 +463,21 @@ private slots:
         store.setActor("officer@placebridge.edu");
         QVERIFY(store.approveDrive("Accenture", "Data Engineer"));
         store.setActor(added.getEmail());
+        bool postedCriteriaPersisted = false;
+        for (const Company &drive : store.drives()) {
+            if (drive.getName() != "Accenture" || drive.getJobRole() != "Data Engineer") continue;
+            QVERIFY(drive.isApproved());
+            QCOMPARE(drive.getApplicationDeadline(),
+                     QDate::currentDate().addDays(10).toString("yyyy-MM-dd"));
+            QCOMPARE(drive.getMaxBacklogs(), 1);
+            QCOMPARE(drive.getMinTestScore(), 70);
+            QVERIFY(drive.requiresVerifiedResume());
+            QCOMPARE(drive.getBranchQuotas(), QString("Computer Science:3"));
+            postedCriteriaPersisted = true;
+        }
+        QVERIFY(postedCriteriaPersisted);
+        QVERIFY(store.eligibilityForDrive(added.getEmail(), "Accenture", "Data Engineer")
+                    .contains("Branch"));
         const Application offer{ added.getName(), "Notify Corp", "Analyst", "Applied" };
         QVERIFY(store.addApplication(offer));
         store.setActor("officer@placebridge.edu");
@@ -369,13 +494,25 @@ private slots:
                 acceptedRecorded = application.offerDecision == "Accepted" && application.stage() == 3;
         QVERIFY(acceptedRecorded);
         store.setActor("officer@placebridge.edu");
-        const Event studentInterview{ QDate::currentDate().addDays(3), "09:30",
-            "Notify interview", "Interview", "Panel interview", "Notify Corp", "Scheduled" };
+        Event studentInterview;
+        studentInterview.date = QDate::currentDate().addDays(3);
+        studentInterview.time = "09:30";
+        studentInterview.title = "Notify interview";
+        studentInterview.type = "Interview";
+        studentInterview.detail = "Panel interview";
+        studentInterview.company = "Notify Corp";
+        studentInterview.state = "Scheduled";
         QVERIFY(store.addEvent(studentInterview));
         store.setActor(added.getEmail());
         QVERIFY(store.bookInterviewSlot(added.getEmail(), "Notify Corp", "Analyst", "Notify interview"));
-        const Event conflictingStudentInterview{ studentInterview.date, "10:30",
-            "Another company interview", "Interview", "Panel interview", "Other Corp", "Scheduled" };
+        Event conflictingStudentInterview;
+        conflictingStudentInterview.date = studentInterview.date;
+        conflictingStudentInterview.time = "10:30";
+        conflictingStudentInterview.title = "Another company interview";
+        conflictingStudentInterview.type = "Interview";
+        conflictingStudentInterview.detail = "Panel interview";
+        conflictingStudentInterview.company = "Other Corp";
+        conflictingStudentInterview.state = "Scheduled";
         store.setActor("officer@placebridge.edu");
         QVERIFY(store.addEvent(conflictingStudentInterview));
         store.setActor(added.getEmail());
@@ -389,7 +526,11 @@ private slots:
         for (const Event &event : store.events())
             QVERIFY(event.company == "Accenture");
         store.setActor(added.getEmail());
-        QCOMPARE(store.unreadNotificationCount(added.getEmail()), 5);
+        QStringList notificationTitles;
+        for (const UserNotification &notification : store.notifications(added.getEmail(), true))
+            notificationTitles.append(notification.title);
+        QVERIFY2(store.unreadNotificationCount(added.getEmail()) == 4,
+                 qPrintable(notificationTitles.join(" | ")));
         QVERIFY(store.markNotificationsRead(added.getEmail()));
         QCOMPARE(store.unreadNotificationCount(added.getEmail()), 0);
         store.setActor("officer@placebridge.edu");

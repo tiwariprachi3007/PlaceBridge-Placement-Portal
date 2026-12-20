@@ -165,7 +165,9 @@ QString PlacementPolicy::eligibilityReason(const Student &student, const Company
     if (ok && student.cgpaValue() < cutoff)
         return QString("CGPA %1 is below the drive cutoff of %2.")
             .arg(student.getCgpa(), drive.getMinCgpa());
-    if (backlogs > 0) return "Students with active backlogs are not eligible.";
+    if (drive.getMaxBacklogs() >= 0 && backlogs > drive.getMaxBacklogs())
+        return QString("The drive allows at most %1 active backlog(s).")
+            .arg(drive.getMaxBacklogs());
     if (!drive.allowsBranch(student.branch())) return "Your branch is not eligible for this drive.";
     if (batchYear > 0 && today.year() - batchYear > 4)
         return "This drive is limited to current graduating batches.";

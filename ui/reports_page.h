@@ -218,7 +218,7 @@ private:
         for (const Student &s : ctx.store->students()) {
             int n = 0, o = 0;
             for (const Application &a : apps) if (a.student == s.getName()) { ++n; if (a.stage() >= 3) ++o; }
-            out += Theme::csvLine({ s.getName(), s.getEmail(), s.branch(), s.getCgpa(), s.getStatus(), QString::number(n), QString::number(o) });
+            out += Theme::csvLine({ s.getName(), s.getEmail(), normalizeBranchName(s.branch()), s.getCgpa(), s.getStatus(), QString::number(n), QString::number(o) });
         }
         Theme::saveTextFile(this, "Export placement data", "placement_data.csv", "CSV files (*.csv)", out);
     }
@@ -244,7 +244,7 @@ private:
         QString text = "PlaceBridge · Campus Placement Office\nCompany: All recruiting partners\n\n" +
                        summary(placed) + "\nCANDIDATES\n------------------------------------------\n";
         for (const Student &s : ctx.store->students())
-            text += QString("%1  |  %2  |  CGPA %3  |  %4\n").arg(s.getName(), -20).arg(s.branch(), -24).arg(s.getCgpa(), -4).arg(s.getStatus());
+            text += QString("%1  |  %2  |  CGPA %3  |  %4\n").arg(s.getName(), -20).arg(normalizeBranchName(s.branch()), -24).arg(s.getCgpa(), -4).arg(s.getStatus());
         doc.setPlainText(text);
         doc.print(&pdf);
         QMessageBox::information(this, "Export complete", "Saved to:\n" + path);
@@ -290,7 +290,7 @@ private:
                     ++count;
                     if (application.stage() >= 3) ++offers;   // match the CSV export
                 }
-            addRow(i + 2, { student.getName(), student.getEmail(), student.branch(),
+            addRow(i + 2, { student.getName(), student.getEmail(), normalizeBranchName(student.branch()),
                             student.getCgpa(), student.getStatus(), QString::number(count),
                             QString::number(offers) });
         }

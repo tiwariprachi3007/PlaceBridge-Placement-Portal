@@ -21,6 +21,7 @@
 #include "placement_officer.h"
 
 #include <QTemporaryDir>
+#include <QTimer>
 #include <QtTest>
 
 namespace {
@@ -76,6 +77,24 @@ private slots:
         QScopedPointer<DashboardPage> dashboard(new DashboardPage(ctx));
         realize(dashboard.data());
         QVERIFY(descendants(dashboard.data()) > 40);
+        auto *seasonFilter = dashboard->findChild<QComboBox *>("placementSeasonFilter");
+        auto *branchFilter = dashboard->findChild<QComboBox *>("placementBranchFilter");
+        auto *tierFilter = dashboard->findChild<QComboBox *>("placementTierFilter");
+        auto *filterSummary = dashboard->findChild<QLabel *>("placementFilterSummary");
+        QVERIFY(seasonFilter && branchFilter && tierFilter && filterSummary);
+        seasonFilter->setCurrentText("2026-27");
+        QCOMPARE(filterSummary->text().left(1), QString("1"));
+        branchFilter->setCurrentIndex(0);
+        tierFilter->setCurrentIndex(0);
+        auto *resetFilters = dashboard->findChild<QPushButton *>("placementResetFilters");
+        QVERIFY(resetFilters);
+        resetFilters->click();
+        QCOMPARE(seasonFilter->currentIndex(), 0);
+
+        StudentDialog studentDialog(&store);
+        auto *branchSelector = studentDialog.findChild<QComboBox *>("studentBranchSelector");
+        QVERIFY(branchSelector);
+        QVERIFY(!branchSelector->isEditable());
 
         QScopedPointer<DrivesPage> drives(new DrivesPage(ctx));
         realize(drives.data());
@@ -137,7 +156,7 @@ private slots:
         QVERIFY(table);
         QVERIFY(table->rowCount() > 0);
         for (const Student &s : store.students())
-            QVERIFY2(s.getCourse().contains("Computer Science"),
+            QVERIFY2(normalizeBranchName(s.getCourse()) == "B.Tech CSE",
                      qPrintable("coordinator saw " + s.getCourse()));
 
         QScopedPointer<DashboardPage> dashboard(new DashboardPage(ctx));
@@ -157,6 +176,39 @@ private slots:
         QScopedPointer<StudentPortalPage> portal(new StudentPortalPage(ctx));
         realize(portal.data());
         QVERIFY(descendants(portal.data()) > 40);
+        QVERIFY(!portal->findChildren<QFrame *>("studentApplicationCard").isEmpty());
+
+        QVERIFY(store.addStudentDocument(kStudent, "resume-v1.pdf", QByteArray("resume"),
+                                         "Resume"));
+        QScopedPointer<StudentDocumentsPage> documents(new StudentDocumentsPage(ctx));
+        realize(documents.data());
+        auto *documentTable = documents->findChild<QTableWidget *>();
+        QVERIFY(documentTable);
+        QCOMPARE(documentTable->rowCount(), 1);
+        QCOMPARE(documentTable->item(0, 2)->text(), QString("Resume"));
+
+        QScopedPointer<InterviewPrepPage> prep(new InterviewPrepPage(ctx));
+        realize(prep.data());
+        auto *companyTabs = prep->findChild<QTabWidget *>("interviewPrepCompanyTabs");
+        QVERIFY(companyTabs);
+        QCOMPARE(companyTabs->count(), 5);
+        QVERIFY(prep->findChild<QPushButton *>("startMockInterviewHeader"));
+        for (int i = 0; i < companyTabs->count(); ++i)
+            QVERIFY(qobject_cast<QScrollArea *>(companyTabs->widget(i)));
+        QCOMPARE(prep->findChildren<QCheckBox *>().size(), 6);
+        auto *prepWorkspace = prep->findChild<QWidget *>("interviewPrepWorkspace");
+        auto *prepLayout = prepWorkspace
+            ? qobject_cast<QBoxLayout *>(prepWorkspace->layout()) : nullptr;
+        QVERIFY(prepLayout);
+        QCOMPARE(prepLayout->direction(), QBoxLayout::LeftToRight);
+        auto *progressHeadline = prep->findChild<QLabel *>("interviewPrepProgressHeadline");
+        QVERIFY(progressHeadline);
+        auto *firstCheck = prep->findChild<QCheckBox *>();
+        QVERIFY(firstCheck);
+        firstCheck->setChecked(true);
+        QCOMPARE(store.interviewPrepChecklist(kStudent).size(), 1);
+        QVERIFY(progressHeadline->text().startsWith("17% Complete"));
+        QVERIFY(!prep->findChildren<QToolButton *>("interviewPrepAccordionHeader").isEmpty());
 
         QScopedPointer<DrivesPage> drives(new DrivesPage(ctx));
         realize(drives.data());
@@ -200,18 +252,215 @@ private slots:
         }
     }
 
+    void applicationRowsOpenDetailsDialog() {
+        DataStore store(":memory:");
+        store.setActor(kStudent);
+        const auto record = store.findStudent(kStudent);
+        QVERIFY(record);
+        Student student(*record);
+        Ctx ctx{ &store, &student, [](const QString &) {}, [](bool) {} };
+        StudentPortalPage portal(ctx);
+        realize(&portal);
+        const auto rows = portal.findChildren<QFrame *>("studentApplicationCard");
+        QVERIFY(!rows.isEmpty());
+
+        bool detailsShown = false;
+        bool timelineShown = false;
+        QTimer::singleShot(0, [&]() {
+            for (QWidget *widget : QApplication::topLevelWidgets()) {
+                auto *dialog = qobject_cast<QDialog *>(widget);
+                if (!dialog || dialog->windowTitle() != "Application details") continue;
+                detailsShown = true;
+                for (QLabel *label : dialog->findChildren<QLabel *>())
+                    timelineShown |= label->text().contains("Recruitment timeline");
+                dialog->accept();
+                return;
+            }
+        });
+        QTest::mouseClick(rows.first(), Qt::LeftButton);
+        QVERIFY(detailsShown);
+        QVERIFY(timelineShown);
+    }
+
+    void quickApplyChecksEligibilityAndSubmitsWithSelectedResume() {
+        DataStore store(":memory:");
+        store.setActor(kStudent);
+        const auto record = store.findStudent(kStudent);
+        QVERIFY(record);
+        Student student(*record);
+        Ctx ctx{ &store, &student, [](const QString &) {}, [](bool) {} };
+
+        StudentPortalPage withoutResume(ctx);
+        realize(&withoutResume);
+        auto *firstApply = withoutResume.findChild<QPushButton *>("quickApplyButton");
+        QVERIFY(firstApply);
+        bool noResumeExplained = false;
+        QTimer::singleShot(0, [&]() {
+            for (QWidget *widget : QApplication::topLevelWidgets()) {
+                auto *dialog = qobject_cast<QDialog *>(widget);
+                if (!dialog || dialog->windowTitle() != "Quick Apply") continue;
+                auto *reason = dialog->findChild<QLabel *>("quickApplyEligibility");
+                auto *submit = dialog->findChild<QPushButton *>("quickApplySubmit");
+                noResumeExplained = reason && reason->text().contains("Upload a resume") &&
+                                    submit && !submit->isEnabled();
+                dialog->reject();
+                return;
+            }
+        });
+        firstApply->click();
+        QVERIFY(noResumeExplained);
+
+        QVERIFY(store.addStudentDocument(kStudent, "resume-selected.pdf",
+                                         QByteArray("resume"), "Resume"));
+        StudentPortalPage withResume(ctx);
+        realize(&withResume);
+        auto *apply = withResume.findChild<QPushButton *>("quickApplyButton");
+        QVERIFY(apply);
+        bool eligibleShown = false;
+        QTimer::singleShot(0, [&]() {
+            for (QWidget *widget : QApplication::topLevelWidgets()) {
+                auto *dialog = qobject_cast<QDialog *>(widget);
+                if (!dialog || dialog->windowTitle() != "Quick Apply") continue;
+                auto *reason = dialog->findChild<QLabel *>("quickApplyEligibility");
+                auto *submit = dialog->findChild<QPushButton *>("quickApplySubmit");
+                eligibleShown = reason && reason->text() == "Eligible to apply" &&
+                                submit && submit->isEnabled();
+                QTimer::singleShot(0, []() {
+                    for (QWidget *top : QApplication::topLevelWidgets()) {
+                        auto *message = qobject_cast<QMessageBox *>(top);
+                        if (!message) continue;
+                        if (auto *yes = message->button(QMessageBox::Yes)) yes->click();
+                        return;
+                    }
+                });
+                if (submit) submit->click();
+                return;
+            }
+        });
+        apply->click();
+        QVERIFY(eligibleShown);
+        QVERIFY(store.hasApplied(student.getName(), "Google", "Software Engineer"));
+    }
+
     void studentAcceptsAnOffer() {
         DataStore store(":memory:");
         store.setActor(kStudent);
         const auto record = store.findStudent(kStudent);
         QVERIFY(record);
+        const bool wasVerified = record->isVerified();
         // the seed gives this student an Infosys offer
         QVERIFY(store.acceptOffer(kStudent, "Infosys", "Systems Engineer Specialist"));
         const auto after = store.findStudent(kStudent);
         QVERIFY(after);
         QCOMPARE(after->getStatus(), QString("Placed"));
+        QCOMPARE(after->isVerified(), wasVerified);
+        bool offerWasAccepted = false;
+        for (const Application &application : store.applications()) {
+            if (application.company != "Infosys") continue;
+            QCOMPARE(application.status, QString("Offer Accepted"));
+            QCOMPARE(application.offerDecision, QString("Accepted"));
+            offerWasAccepted = true;
+        }
+        QVERIFY(offerWasAccepted);
         // a second acceptance must be refused by the one-offer policy
         QVERIFY(!store.acceptOffer(kStudent, "TCS Digital", "Associate Software Engineer"));
+    }
+
+    void studentDeclinesAnOfferWithoutLosingHistory() {
+        DataStore store(":memory:");
+        store.setActor(kStudent);
+        QVERIFY(store.declineOffer(kStudent, "Infosys", "Systems Engineer Specialist"));
+        bool declinedOfferFound = false;
+        for (const Application &application : store.applications()) {
+            if (application.company != "Infosys") continue;
+            QCOMPARE(application.status, QString("Offer Declined"));
+            QCOMPARE(application.offerDecision, QString("Declined"));
+            declinedOfferFound = true;
+        }
+        QVERIFY(declinedOfferFound);
+        const auto student = store.findStudent(kStudent);
+        QVERIFY(student);
+        QVERIFY(!student->isPlaced());
+    }
+
+    void acceptingOfferStoresOfferAcceptanceRecord() {
+        DataStore store(":memory:");
+        store.setActor(kStudent);
+        const auto record = store.findStudent(kStudent);
+        QVERIFY(record);
+        Student student(*record);
+        Ctx ctx{ &store, &student, [](const QString &) {}, [](bool) {} };
+        StudentPortalPage portal(ctx);
+        realize(&portal);
+
+        QPushButton *accept = nullptr;
+        for (QPushButton *button : portal.findChildren<QPushButton *>())
+            if (button->text() == "Accept Offer") accept = button;
+        QVERIFY(accept);
+        QTimer::singleShot(0, []() {
+            for (QWidget *widget : QApplication::topLevelWidgets()) {
+                auto *message = qobject_cast<QMessageBox *>(widget);
+                if (!message) continue;
+                if (auto *yes = message->button(QMessageBox::Yes)) yes->click();
+                return;
+            }
+        });
+        accept->click();
+
+        const auto documents = store.studentDocuments(kStudent);
+        bool offerRecordFound = false;
+        for (const VaultDocument &document : documents) {
+            if (document.category != "Offer Letter") continue;
+            QVERIFY(document.content.startsWith("%PDF"));
+            offerRecordFound = true;
+        }
+        QVERIFY(offerRecordFound);
+        const auto placed = store.findStudent(kStudent);
+        QVERIFY(placed);
+        QCOMPARE(placed->getStatus(), QString("Placed"));
+        QVERIFY(!placed->isVerified());
+    }
+
+    void studentDocumentsApplicationsAndPrepPersistAcrossRestart() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString databasePath = directory.filePath("placebridge.sqlite");
+        qint64 resumeId = 0;
+        {
+            DataStore store(databasePath);
+            store.setActor(kStudent);
+            QVERIFY(store.addStudentDocument(kStudent, "resume-version-2.pdf",
+                                             QByteArray("resume contents"), "Resume"));
+            const auto documents = store.studentDocuments(kStudent);
+            QCOMPARE(documents.size(), 1);
+            resumeId = documents.first().id;
+
+            const auto student = store.findStudent(kStudent);
+            QVERIFY(student);
+            Application application{ student->getName(), "Google", "Software Engineer", "Applied" };
+            application.resumeDocumentId = resumeId;
+            application.appliedAt = "2026-12-20T04:20:00.000Z";
+            QVERIFY(store.addApplication(application));
+            QVERIFY(!store.addApplication(application));
+            QVERIFY(store.setInterviewPrepChecklist(kStudent, "resume_reviewed", true));
+        }
+        {
+            DataStore store(databasePath);
+            store.setActor(kStudent);
+            const auto documents = store.studentDocuments(kStudent);
+            QCOMPARE(documents.size(), 1);
+            QCOMPARE(documents.first().category, QString("Resume"));
+            bool applicationPersisted = false;
+            for (const Application &application : store.applications()) {
+                if (application.company != "Google") continue;
+                QCOMPARE(application.resumeDocumentId, resumeId);
+                QCOMPARE(application.appliedAt, QString("2026-12-20T04:20:00.000Z"));
+                applicationPersisted = true;
+            }
+            QVERIFY(applicationPersisted);
+            QVERIFY(store.interviewPrepChecklist(kStudent).value("resume_reviewed"));
+            QVERIFY(store.deleteStudentDocument(kStudent, resumeId));
+        }
     }
 
     // ---------------------------------------------------- recruiter's pages
@@ -224,7 +473,7 @@ private slots:
         QScopedPointer<RecruiterPage> suite(new RecruiterPage(ctx));
         realize(suite.data());
         QVERIFY(descendants(suite.data()) > 40);
-        auto *roster = suite->findChild<QTableWidget *>();
+        auto *roster = suite->findChild<QTableWidget *>("recruiterCandidateRoster");
         QVERIFY(roster);
         QVERIFY(suite->findChild<QWidget *>("talentPoolRoster"));
         QVERIFY(suite->findChild<QWidget *>("candidateSourcingFilters"));
@@ -238,6 +487,15 @@ private slots:
         QVERIFY(appliedCount);
         QCOMPARE(appliedCount->text(), QString("%1 / %1").arg(expectedApplicants));
         QVERIFY(suite->findChild<QProgressBar *>("recruiterFunnelOffer"));
+        QCOMPARE(roster->rowCount(), expectedApplicants);
+        auto *selectAll = suite->findChild<QPushButton *>("recruiterSelectAll");
+        auto *clearSelection = suite->findChild<QPushButton *>("recruiterClearSelection");
+        auto *selectionCount = suite->findChild<QLabel *>("recruiterSelectionCount");
+        QVERIFY(selectAll && clearSelection && selectionCount);
+        selectAll->click();
+        QCOMPARE(selectionCount->text(), QString("%1 selected").arg(expectedApplicants));
+        clearSelection->click();
+        QCOMPARE(selectionCount->text(), QString("0 selected"));
 
         suite->focusSection("Analytics & Reports");
         QCoreApplication::processEvents();
@@ -251,7 +509,7 @@ private slots:
 
         // recruiters move their own applications and only their own
         QVERIFY(store.updateApplicationStatus("Rahul Sharma", "Accenture",
-                                              "Technology Consultant", "Shortlisted"));
+                                              "Technology Consultant", "Interview"));
         QVERIFY(!store.updateApplicationStatus("Sneha Patel", "Google",
                                                "Software Engineer", "Rejected"));
     }

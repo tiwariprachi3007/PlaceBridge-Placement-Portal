@@ -228,6 +228,9 @@ QFrame#emptyState { background:@SURFACEALT@; border:1px dashed @BORDER@; border-
 QLabel#emptyStateTitle { font-size:13px; font-weight:750; color:@TEXT@; }
 QLabel#emptyStateDetail { color:@MUTED@; font-size:12px; }
 QFrame#divider { background:@BORDER@; border:none; max-height:1px; min-height:1px; }
+QFrame#resumeWorkspaceDivider {
+    background:@BORDER@; border:none; min-width:1px; max-width:1px;
+}
 
 QLabel[role="h2"] { font-size:15px; font-weight:750; color:@TEXT@; letter-spacing:-0.2px; }
 QLabel[role="h3"] { font-size:13px; font-weight:700; color:@TEXT@; }
@@ -365,6 +368,47 @@ QLabel#resumeStatus { color:@MUTED@; font-size:12px; }
 QLabel#resumeStatus[role="error"] { color:@DANGER@; background:@DANGERSOFT@;
                                      border:1px solid @DANGERLINE@; border-radius:7px; padding:7px 10px; }
 QLabel#resumeScoreHint { color:@MUTED@; font-size:11px; }
+QLabel#resumeSectionIcon[complete="true"] { color:@SUCCESS@; font-weight:800; }
+QProgressBar#resumeSectionProgress { background:@SURFACEALT@; border:none; border-radius:2px; }
+QProgressBar#resumeSectionProgress::chunk { background:@ACCENT@; border-radius:2px; }
+QComboBox#resumePreviewZoom { min-width:62px; padding-left:6px; padding-right:16px; }
+QLabel#resumePreviewPageCount { font-size:11px; font-weight:650; }
+QFrame#interviewPrepReadinessCard, QFrame#interviewPrepResourcesCard {
+    background:@SURFACE@; border:1px solid @BORDER@; border-radius:12px;
+}
+QFrame#interviewPrepProgressPanel {
+    background:@SURFACEALT@; border:1px solid @BORDER@; border-radius:10px;
+}
+QFrame#interviewPrepChecklistRow {
+    background:@SURFACEALT@; border:1px solid @BORDER@; border-radius:9px;
+}
+QFrame#interviewPrepChecklistRow[done="true"] {
+    background:@ACCENTSOFT@; border-color:@ACCENT@;
+}
+QLabel#interviewPrepCheckState[done="true"] { color:@SUCCESS@; font-weight:750; }
+QFrame#interviewPrepPracticeCard {
+    background:@SURFACEALT@; border:1px solid @BORDER@; border-radius:10px;
+}
+QFrame#interviewPrepAccordion {
+    background:@SURFACE@; border:1px solid @BORDER@; border-radius:9px;
+}
+QToolButton#interviewPrepAccordionHeader {
+    background:@SURFACEALT@; color:@TEXT@; border:none; border-radius:8px;
+    padding:10px 12px; text-align:left; font-size:12px; font-weight:700;
+}
+QToolButton#interviewPrepAccordionHeader:hover { background:@HOVER@; }
+QFrame#interviewPrepQuestionRow { background:transparent; border-bottom:1px solid @BORDER@; }
+QScrollArea#interviewPrepCompanyScroll { background:transparent; border:none; }
+QTabWidget#interviewPrepCompanyTabs::pane { border:none; top:-1px; }
+QTabWidget#interviewPrepCompanyTabs QTabBar::tab {
+    background:@SURFACEALT@; color:@MUTED@; border:1px solid @BORDER@;
+    border-radius:8px; padding:8px 11px; margin:2px 6px 6px 0;
+    font-size:11px; font-weight:650;
+}
+QTabWidget#interviewPrepCompanyTabs QTabBar::tab:selected {
+    background:@ACCENTSOFT@; color:@ACCENTTEXT@; border-color:@ACCENT@;
+}
+QTabWidget#interviewPrepCompanyTabs QTabBar::tab:hover { border-color:@ACCENT@; }
 
 /* ------------------------------------------------------------ auth & landing screen */
 QScrollArea#landingScroll { background:#0B1426; border:none; }

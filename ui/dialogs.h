@@ -52,9 +52,25 @@ public:
         : FormDialog("Register New Candidate", "Adds the student to the placement registry.", "Save Candidate", parent) {
         nameEdit = new QLineEdit; nameEdit->setPlaceholderText("e.g. Rahul Sharma");
         emailEdit = new QLineEdit; emailEdit->setPlaceholderText("name@placebridge.edu");
-        courseBox = new QComboBox; courseBox->setEditable(true);
-        courseBox->addItems({ "B.Tech Computer Science", "B.Tech Information Technology",
-                              "B.Tech Electronics & Comm", "B.Tech Electrical Eng", "B.Tech Mechanical Eng" });
+        courseBox = new QComboBox;
+        courseBox->setObjectName("studentBranchSelector");
+        QSet<QString> configuredBranches = {
+            "B.Tech CSE", "B.Tech IT", "B.Tech ECE", "B.Tech Electrical",
+            "B.Tech Mechanical", "B.Tech Civil", "B.Tech Chemical"
+        };
+        if (store) {
+            for (const Student &student : store->students())
+                if (!student.branch().trimmed().isEmpty())
+                    configuredBranches.insert(normalizeBranchName(student.branch()));
+            for (const Company &drive : store->drives()) {
+                for (const QString &branch : drive.getAllowedBranches().split(',', Qt::SkipEmptyParts))
+                    if (!branch.trimmed().isEmpty())
+                        configuredBranches.insert(normalizeBranchName(branch));
+            }
+        }
+        QStringList branchOptions = configuredBranches.values();
+        branchOptions.sort(Qt::CaseInsensitive);
+        courseBox->addItems(branchOptions);
         cgpaEdit = new QLineEdit; cgpaEdit->setPlaceholderText("e.g. 8.5 (out of 10)");
         rollEdit = new QLineEdit; rollEdit->setPlaceholderText("e.g. 21CS014");
         skillsEdit = new QLineEdit; skillsEdit->setPlaceholderText("Comma separated, e.g. Java, SQL, Cloud");
@@ -91,9 +107,12 @@ public:
 // ----------------------------------------------------------------------------
 class DriveDialog : public FormDialog {
     QLineEdit *companyEdit, *roleEdit, *packageEdit, *branchesEdit;
+    QLineEdit *branchQuotasEdit;
     QTextEdit *descriptionEdit, *eligibilityEdit, *roundsEdit;
-    QDateEdit *dateEdit;
+    QDateEdit *dateEdit, *deadlineEdit;
     QDoubleSpinBox *cgpaSpin;
+    QSpinBox *backlogLimit, *testScoreLimit;
+    QCheckBox *noBacklogLimit, *testScoreRequired, *verifiedResumeRequired;
     QComboBox *statusBox;
 
 public:
@@ -117,8 +136,31 @@ public:
         dateEdit = new QDateEdit(QDate::currentDate().addDays(14));
         dateEdit->setCalendarPopup(true);
         dateEdit->setDisplayFormat("dd MMM yyyy");
+        deadlineEdit = new QDateEdit(QDate::currentDate().addDays(7));
+        deadlineEdit->setCalendarPopup(true);
+        deadlineEdit->setDisplayFormat("dd MMM yyyy");
         cgpaSpin = new QDoubleSpinBox; cgpaSpin->setRange(0, 10); cgpaSpin->setDecimals(1);
         cgpaSpin->setSingleStep(0.1); cgpaSpin->setValue(6.5);
+        backlogLimit = new QSpinBox; backlogLimit->setRange(0, 20); backlogLimit->setValue(0);
+        noBacklogLimit = new QCheckBox("No backlog limit");
+        auto *backlogRow = new QWidget;
+        auto *backlogLayout = new QHBoxLayout(backlogRow);
+        backlogLayout->setContentsMargins(0, 0, 0, 0);
+        backlogLayout->addWidget(backlogLimit);
+        backlogLayout->addWidget(noBacklogLimit);
+        backlogLayout->addStretch();
+        testScoreRequired = new QCheckBox("Require online test score");
+        testScoreLimit = new QSpinBox; testScoreLimit->setRange(0, 100);
+        testScoreLimit->setEnabled(false);
+        auto *testRow = new QWidget;
+        auto *testLayout = new QHBoxLayout(testRow);
+        testLayout->setContentsMargins(0, 0, 0, 0);
+        testLayout->addWidget(testScoreRequired);
+        testLayout->addWidget(testScoreLimit);
+        testLayout->addStretch();
+        verifiedResumeRequired = new QCheckBox("Require placement-office verified resume");
+        branchQuotasEdit = new QLineEdit;
+        branchQuotasEdit->setPlaceholderText("Optional: Computer Science:3; Information Technology:2");
         statusBox = new QComboBox; statusBox->addItems({ "Open", "Scheduled", "Completed" });
         form->addRow("Company", companyEdit);
         form->addRow("Job role", roleEdit);
@@ -128,8 +170,15 @@ public:
         form->addRow("Eligibility details", eligibilityEdit);
         form->addRow("Selection rounds", roundsEdit);
         form->addRow("Drive date", dateEdit);
+        form->addRow("Application deadline", deadlineEdit);
         form->addRow("Minimum CGPA", cgpaSpin);
+        form->addRow("Maximum active backlogs", backlogRow);
+        form->addRow("Online test requirement", testRow);
+        form->addRow("Resume verification", verifiedResumeRequired);
+        form->addRow("Branch quotas", branchQuotasEdit);
         form->addRow("Status", statusBox);
+        connect(noBacklogLimit, &QCheckBox::toggled, backlogLimit, &QSpinBox::setDisabled);
+        connect(testScoreRequired, &QCheckBox::toggled, testScoreLimit, &QSpinBox::setEnabled);
 
         connect(saveBtn, &QPushButton::clicked, this, [this]() {
             const QString companyError = Validator::requiredTextError(companyEdit->text(), "a company name");
@@ -140,6 +189,24 @@ public:
             if (!packageError.isEmpty()) return fail(packageError);
             const QString dateError = Validator::newDriveDateError(dateEdit->date());
             if (!dateError.isEmpty()) return fail(dateError);
+            if (deadlineEdit->date() < QDate::currentDate() ||
+                deadlineEdit->date() > dateEdit->date())
+                return fail("The application deadline must be today or later and no later than the drive date.");
+            const QString quotas = branchQuotasEdit->text().trimmed();
+            if (!quotas.isEmpty()) {
+                QSet<QString> seen;
+                for (const QString &entry : quotas.split(';', Qt::SkipEmptyParts)) {
+                    const int separator = entry.lastIndexOf(':');
+                    bool ok = false;
+                    if (separator <= 0) return fail("Enter branch quotas as Branch:Seats separated by semicolons.");
+                    const int seats = entry.mid(separator + 1).trimmed().toInt(&ok);
+                    const QString branch = entry.left(separator).trimmed();
+                    const QString branchKey = normalizeBranchName(branch).toCaseFolded();
+                    if (!ok || seats < 0 || branch.isEmpty() || seen.contains(branchKey))
+                        return fail("Each branch quota must have a unique branch name and a non-negative seat count.");
+                    seen.insert(branchKey);
+                }
+            }
             accept();
         });
     }
@@ -151,7 +218,11 @@ public:
                        statusBox->currentText(), dateEdit->date().toString("yyyy-MM-dd"),
                        QString::number(cgpaSpin->value(), 'f', 1), branchesEdit->text().trimmed(),
                        descriptionEdit->toPlainText().trimmed(), eligibilityEdit->toPlainText().trimmed(),
-                       roundsEdit->toPlainText().trimmed());
+                       roundsEdit->toPlainText().trimmed(),
+                       deadlineEdit->date().toString("yyyy-MM-dd"),
+                       noBacklogLimit->isChecked() ? -1 : backlogLimit->value(),
+                       testScoreRequired->isChecked() ? testScoreLimit->value() : -1,
+                       verifiedResumeRequired->isChecked(), branchQuotasEdit->text().trimmed());
     }
 };
 
@@ -190,9 +261,15 @@ public:
     }
 
     Event toEvent() const {
-        return { dateEdit->date(), timeEdit->time().toString("HH:mm"), titleEdit->text().trimmed(),
-                 typeBox->currentText(), detailEdit->text().trimmed(), companyEdit->text().trimmed(),
-                 stateBox->currentText() };
+        Event event;
+        event.date = dateEdit->date();
+        event.time = timeEdit->time().toString("HH:mm");
+        event.title = titleEdit->text().trimmed();
+        event.type = typeBox->currentText();
+        event.detail = detailEdit->text().trimmed();
+        event.company = companyEdit->text().trimmed();
+        event.state = stateBox->currentText();
+        return event;
     }
 };
 

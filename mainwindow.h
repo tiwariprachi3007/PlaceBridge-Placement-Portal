@@ -176,7 +176,8 @@ private:
         else if (dynamic_cast<DepartmentCoordinator *>(session.get()))
             navTitles = { "Dashboard", "Students", "Settings" };
         else if (dynamic_cast<Student *>(session.get()))
-            navTitles = { "My Profile", "Resume Studio", "Drives", "Calendar", "Settings" };
+            navTitles = { "My Profile", "Resume Studio", "Documents", "Interview Prep",
+                          "Drives", "Calendar", "Settings" };
         else
             navTitles = { "Hiring Suite", "Calendar", "Settings" };
 
@@ -523,6 +524,14 @@ private:
         if (title == "Resume Studio")
             return dynamic_cast<Student *>(ctx.user) ? static_cast<QWidget *>(new ResumeStudioPage(ctx))
                                                      : static_cast<QWidget *>(new QLabel("Access denied."));
+        if (title == "Documents")
+            return dynamic_cast<Student *>(ctx.user)
+                ? static_cast<QWidget *>(new StudentDocumentsPage(ctx))
+                : static_cast<QWidget *>(new QLabel("Access denied."));
+        if (title == "Interview Prep")
+            return dynamic_cast<Student *>(ctx.user)
+                ? static_cast<QWidget *>(new InterviewPrepPage(ctx))
+                : static_cast<QWidget *>(new QLabel("Access denied."));
         if (title == "Dashboard")    return new DashboardPage(ctx);
         if (title == "Drives")       return new DrivesPage(ctx);
         if (title == "Calendar")     return new CalendarPage(ctx);

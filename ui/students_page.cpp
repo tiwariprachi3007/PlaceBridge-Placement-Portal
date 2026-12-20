@@ -140,7 +140,8 @@ StudentsPage::StudentsPage(const Ctx &context) : ctx(context) {
     auto *branches = new QComboBox;
     branches->addItem("All Branches");
     QSet<QString> branchNames;
-    for (const Student &student : ctx.store->students()) branchNames.insert(student.branch());
+    for (const Student &student : ctx.store->students())
+        branchNames.insert(normalizeBranchName(student.branch()));
     QStringList sortedBranches = branchNames.values();
     sortedBranches.sort();
     branches->addItems(sortedBranches);
@@ -248,7 +249,7 @@ void StudentsPage::refresh() {
     QVector<Student> rows;
     const QString query = search->text().trimmed().toCaseFolded();
     for (const Student &student : ctx.store->students()) {
-        if (branch != "All Branches" && student.branch() != branch) continue;
+        if (branch != "All Branches" && normalizeBranchName(student.branch()) != branch) continue;
         if (!query.isEmpty() &&
             !(student.getName() + " " + student.getEmail() + " " + student.getRollNo())
                  .toCaseFolded().contains(query)) continue;
@@ -284,7 +285,7 @@ void StudentsPage::refresh() {
         table->setItem(row, 0, check);
         Theme::setText(table, row, 1, student.getName(), true);
         table->item(row, 1)->setData(Qt::UserRole, student.getEmail());
-        Theme::setText(table, row, 2, student.branch());
+        Theme::setText(table, row, 2, normalizeBranchName(student.branch()));
         auto *cgpaItem = new NumericTableItem(student.getCgpa());
         bool ok = false;
         const double cgpa = student.getCgpa().toDouble(&ok);
@@ -365,7 +366,7 @@ void StudentsPage::exportSelected() {
     if (selected.isEmpty()) return Theme::toast(this, "Select at least one candidate");
     QString csv = Theme::csvLine({ "Name", "Email", "Branch", "CGPA", "Status", "Roll No" });
     for (const Student &student : selected)
-        csv += Theme::csvLine({ student.getName(), student.getEmail(), student.branch(),
+        csv += Theme::csvLine({ student.getName(), student.getEmail(), normalizeBranchName(student.branch()),
                                 student.getCgpa(), student.getStatus(), student.getRollNo() });
     Theme::saveTextFile(this, "Export selected candidates", "students.csv", "CSV (*.csv)", csv);
 }

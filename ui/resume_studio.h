@@ -11,6 +11,9 @@
 #include <QMessageBox>
 #include <QSignalBlocker>
 #include <QTextBrowser>
+#include <QScrollBar>
+#include <QCheckBox>
+#include <QTimer>
 
 enum class ResumeRecordType {
     Education,
@@ -349,7 +352,9 @@ class ResumeStudioPage : public Theme::Page {
     LayoutMode layoutMode = LayoutMode::Stacked;
 
     QSplitter *workspaceSplitter = nullptr;
+    QWidget *workspacePanel = nullptr;
     QWidget *navigationPanel = nullptr;
+    QWidget *workspaceDivider = nullptr;
     QWidget *compactNavigationRow = nullptr;
     QWidget *editorPanel = nullptr;
     QWidget *previewPanel = nullptr;
@@ -364,7 +369,14 @@ class ResumeStudioPage : public Theme::Page {
     QLabel *scoreLabel = nullptr;
     QLabel *scoreHint = nullptr;
     QProgressBar *scoreBar = nullptr;
+    QVector<QProgressBar *> sectionProgressBars;
+    QVector<QLabel *> sectionProgressValues;
+    QVector<QLabel *> sectionProgressIcons;
     QComboBox *templateCombo = nullptr;
+    QComboBox *previewZoom = nullptr;
+    QLabel *previewPageCount = nullptr;
+    QPushButton *previousSection = nullptr;
+    QPushButton *continueSection = nullptr;
     QLabel *statusLabel = nullptr;
     QLineEdit *nameEdit = nullptr;
     QLineEdit *emailEdit = nullptr;
@@ -374,6 +386,7 @@ class ResumeStudioPage : public Theme::Page {
     QLineEdit *githubEdit = nullptr;
     QTextEdit *skillsEdit = nullptr;
     QTextEdit *objectiveEdit = nullptr;
+    int previewZoomPercent = 100;
     QStringList sectionTitles;
     QStringList sectionDescriptions;
     ResumeListEditor *educationEditor = nullptr;
@@ -456,14 +469,18 @@ private:
         actionLayout = new QBoxLayout(QBoxLayout::LeftToRight, actions);
         actionLayout->setContentsMargins(0, 0, 0, 0);
         actionLayout->setSpacing(8);
+        auto *importButton = Theme::button("Import from Profile", "soft");
+        importButton->setObjectName("importResumeProfile");
+        importButton->setMinimumSize(142, 44);
         auto *saveButton = Theme::button("Save resume", "primary");
         saveButton->setObjectName("saveResume");
-        saveButton->setMinimumSize(140, 44);
+        saveButton->setMinimumSize(126, 44);
         saveButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         auto *pdfButton = Theme::button("Export to PDF", "soft");
         pdfButton->setObjectName("exportResumePdf");
-        pdfButton->setMinimumSize(140, 44);
+        pdfButton->setMinimumSize(126, 44);
         pdfButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        actionLayout->addWidget(importButton, 1);
         actionLayout->addWidget(saveButton, 1);
         actionLayout->addWidget(pdfButton, 1);
         headerLayout->addWidget(actions);
@@ -496,14 +513,21 @@ private:
         statusLabel->setObjectName("resumeStatus");
         statusLabel->setWordWrap(true);
         lay->addWidget(statusLabel);
+        connect(importButton, &QPushButton::clicked, this, [this]() { importFromProfile(); });
         connect(saveButton, &QPushButton::clicked, this, [this]() { saveResume(); });
         connect(pdfButton, &QPushButton::clicked, this, [this]() { exportPdf(); });
 
-        navigationPanel = Theme::card();
+        workspacePanel = Theme::card();
+        workspacePanel->setObjectName("resumeWorkspacePanel");
+        auto *workspaceLayout = new QHBoxLayout(workspacePanel);
+        workspaceLayout->setContentsMargins(0, 0, 0, 0);
+        workspaceLayout->setSpacing(0);
+
+        navigationPanel = new QWidget;
         navigationPanel->setObjectName("resumeNavigationPanel");
-        navigationPanel->setMinimumWidth(180);
-        navigationPanel->setMaximumWidth(260);
-        auto *navigationLayout = Theme::vbox(navigationPanel, 16, 12);
+        navigationPanel->setMinimumWidth(150);
+        navigationPanel->setMaximumWidth(180);
+        auto *navigationLayout = Theme::vbox(navigationPanel, 14, 12);
         navigationLayout->addWidget(Theme::sectionHead(
             "Resume sections", "Select a section to edit."));
         sectionNav = new QListWidget;
@@ -514,10 +538,13 @@ private:
         sectionNav->setSpacing(4);
         sectionNav->setUniformItemSizes(true);
         navigationLayout->addWidget(sectionNav, 1);
+        workspaceDivider = new QFrame;
+        workspaceDivider->setObjectName("resumeWorkspaceDivider");
+        workspaceDivider->setFixedWidth(1);
 
-        editorPanel = Theme::card();
+        editorPanel = new QWidget;
         editorPanel->setObjectName("resumeEditorPanel");
-        editorPanel->setMinimumWidth(360);
+        editorPanel->setMinimumWidth(0);
         auto *editorLayout = Theme::vbox(editorPanel, 16, 12);
 
         compactNavigationRow = new QWidget;
@@ -548,9 +575,43 @@ private:
                                  QWidget *page) {
             sectionTitles.append(heading);
             sectionDescriptions.append(description);
-            auto *item = new QListWidgetItem(heading, sectionNav);
+            auto *item = new QListWidgetItem(heading);
             item->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
             item->setSizeHint(QSize(0, 54));
+            const int index = sectionNav->count();
+            sectionNav->addItem(item);
+            auto *itemWidget = new QWidget;
+            itemWidget->setObjectName(QString("resumeSectionNavItem%1").arg(index));
+            itemWidget->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+            auto *itemLayout = new QVBoxLayout(itemWidget);
+            itemLayout->setContentsMargins(6, 3, 6, 3);
+            itemLayout->setSpacing(2);
+            auto *headingRow = new QHBoxLayout;
+            headingRow->setContentsMargins(0, 0, 0, 0);
+            headingRow->setSpacing(6);
+            auto *icon = Theme::label(QString::number(index + 1), "muted");
+            icon->setObjectName(QString("resumeSectionIcon%1").arg(index));
+            icon->setFixedWidth(14);
+            icon->setAlignment(Qt::AlignCenter);
+            auto *name = Theme::label(heading, "value");
+            name->setObjectName(QString("resumeSectionNavTitle%1").arg(index));
+            auto *completion = Theme::label("0%", "muted");
+            completion->setObjectName(QString("resumeSectionProgressValue%1").arg(index));
+            completion->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            headingRow->addWidget(icon);
+            headingRow->addWidget(name, 1);
+            headingRow->addWidget(completion);
+            itemLayout->addLayout(headingRow);
+            auto *bar = Theme::bar(0, "forest");
+            bar->setObjectName(QString("resumeSectionProgress%1").arg(index));
+            bar->setFixedHeight(4);
+            bar->setTextVisible(false);
+            bar->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+            itemLayout->addWidget(bar);
+            sectionProgressIcons.append(icon);
+            sectionProgressValues.append(completion);
+            sectionProgressBars.append(bar);
+            sectionNav->setItemWidget(item, itemWidget);
             sectionSelect->addItem(heading);
             sectionStack->addWidget(page);
         };
@@ -575,7 +636,7 @@ private:
 
         previewPanel = Theme::card();
         previewPanel->setObjectName("resumePreviewPanel");
-        previewPanel->setMinimumWidth(360);
+        previewPanel->setMinimumWidth(0);
         auto *previewLayout = Theme::vbox(previewPanel, 16, 12);
         previewLayout->addWidget(Theme::sectionHead("Live preview",
             "This template is also used for PDF export."));
@@ -588,6 +649,26 @@ private:
         templateCombo->setFixedHeight(42);
         templateRow->addWidget(templateCombo, 1);
         previewLayout->addLayout(templateRow);
+        auto *previewToolbar = new QHBoxLayout;
+        previewToolbar->setSpacing(5);
+        previewPageCount = Theme::label("Page 1 of 1", "muted");
+        previewPageCount->setObjectName("resumePreviewPageCount");
+        previewToolbar->addWidget(previewPageCount);
+        previewZoom = new QComboBox;
+        previewZoom->setObjectName("resumePreviewZoom");
+        for (const int zoom : { 75, 90, 100, 110, 125 })
+            previewZoom->addItem(QString("%1%").arg(zoom), zoom);
+        previewZoom->setCurrentIndex(2);
+        previewZoom->setFixedHeight(34);
+        previewToolbar->addWidget(previewZoom);
+        auto *margins = new QCheckBox("Margins");
+        margins->setObjectName("resumePreviewMargins");
+        margins->setToolTip("Show wider page margins in the live preview.");
+        previewToolbar->addWidget(margins);
+        auto *previewPdfButton = Theme::button("PDF Export", "soft");
+        previewPdfButton->setObjectName("resumePreviewPdfExport");
+        previewToolbar->addWidget(previewPdfButton);
+        previewLayout->addLayout(previewToolbar);
         auto *previewCanvas = new QFrame;
         previewCanvas->setObjectName("resumePreviewCanvas");
         auto *canvasLayout = new QVBoxLayout(previewCanvas);
@@ -602,24 +683,59 @@ private:
         preview->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
         canvasLayout->addWidget(preview, 1);
         previewLayout->addWidget(previewCanvas, 1);
+        connect(previewPdfButton, &QPushButton::clicked, this, [this]() { exportPdf(); });
+        connect(previewZoom, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+                [this](int index) {
+            if (index < 0) return;
+            previewZoomPercent = previewZoom->itemData(index).toInt();
+            refreshPreview();
+        });
+        connect(margins, &QCheckBox::toggled, this, [canvasLayout](bool enabled) {
+            const int margin = enabled ? 26 : 10;
+            canvasLayout->setContentsMargins(margin, margin, margin, margin);
+        });
+        connect(preview->verticalScrollBar(), &QScrollBar::valueChanged, this,
+                [this]() { updatePreviewPageCount(); });
+        connect(preview->verticalScrollBar(), &QScrollBar::rangeChanged, this,
+                [this]() { updatePreviewPageCount(); });
 
         workspaceSplitter = new QSplitter(Qt::Horizontal);
         workspaceSplitter->setObjectName("resumeWorkspaceSplitter");
         workspaceSplitter->setChildrenCollapsible(false);
         workspaceSplitter->setHandleWidth(8);
-        workspaceSplitter->addWidget(navigationPanel);
-        workspaceSplitter->addWidget(editorPanel);
+        workspaceSplitter->addWidget(workspacePanel);
         workspaceSplitter->addWidget(previewPanel);
         workspaceSplitter->setStretchFactor(0, 0);
         workspaceSplitter->setStretchFactor(1, 1);
-        workspaceSplitter->setStretchFactor(2, 1);
         lay->addWidget(workspaceSplitter, 1);
+
+        auto *sectionFooter = new QHBoxLayout;
+        sectionFooter->setSpacing(8);
+        previousSection = Theme::button("Previous", "soft");
+        previousSection->setObjectName("resumePreviousSection");
+        continueSection = Theme::button("Save & Continue", "primary");
+        continueSection->setObjectName("resumeSaveContinue");
+        sectionFooter->addWidget(previousSection);
+        sectionFooter->addStretch();
+        sectionFooter->addWidget(continueSection);
+        editorLayout->addLayout(sectionFooter);
+        workspaceLayout->addWidget(navigationPanel);
+        workspaceLayout->addWidget(workspaceDivider);
+        workspaceLayout->addWidget(editorPanel, 1);
+        connect(previousSection, &QPushButton::clicked, this, [this]() {
+            showSection(sectionStack->currentIndex() - 1);
+        });
+        connect(continueSection, &QPushButton::clicked, this, [this]() {
+            if (!saveResume()) return;
+            showSection(qMin(sectionStack->currentIndex() + 1, sectionTitles.size() - 1));
+        });
 
         connect(sectionNav, &QListWidget::currentRowChanged, this,
                 [this](int index) { showSection(index); });
         connect(sectionSelect, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
                 [this](int index) { showSection(index); });
         sectionNav->setCurrentRow(0);
+        showSection(0);
         updateResponsiveLayout();
 
         connect(templateCombo, &QComboBox::currentTextChanged, this, [this](const QString &name) {
@@ -634,10 +750,58 @@ private:
         sectionStack->setCurrentIndex(index);
         sectionTitle->setText(sectionTitles[index]);
         sectionDescription->setText(sectionDescriptions[index]);
+        previousSection->setEnabled(index > 0);
+        continueSection->setText(index + 1 == sectionTitles.size()
+            ? QStringLiteral("Save Resume") : QStringLiteral("Save & Continue"));
         const QSignalBlocker navBlocker(sectionNav);
         const QSignalBlocker selectBlocker(sectionSelect);
         sectionNav->setCurrentRow(index);
         sectionSelect->setCurrentIndex(index);
+    }
+
+    int sectionProgress(int index) const {
+        switch (index) {
+        case 0: {
+            const int filled = !data.fullName.trimmed().isEmpty() +
+                               !data.email.trimmed().isEmpty() +
+                               !data.phone.trimmed().isEmpty() +
+                               !data.location.trimmed().isEmpty() +
+                               !data.linkedin.trimmed().isEmpty() +
+                               !data.github.trimmed().isEmpty();
+            return qRound(100.0 * filled / 6);
+        }
+        case 1: return data.objective.trimmed().isEmpty() ? 0 : 100;
+        case 2: return data.education.isEmpty() ? 0 : 100;
+        case 3: return data.technicalSkills.trimmed().isEmpty() ? 0 : 100;
+        case 4: return data.projects.isEmpty() ? 0 : 100;
+        case 5: return data.experience.isEmpty() ? 0 : 100;
+        case 6: return data.certifications.isEmpty() && data.achievements.isEmpty() ? 0 : 100;
+        case 7: return data.activities.isEmpty() ? 0 : 100;
+        default: return 0;
+        }
+    }
+
+    void updateSectionProgress() {
+        for (int i = 0; i < sectionProgressBars.size(); ++i) {
+            const int value = sectionProgress(i);
+            sectionProgressBars[i]->setValue(value);
+            sectionProgressValues[i]->setText(value == 100
+                ? QStringLiteral("Done") : QString("%1%").arg(value));
+            sectionProgressIcons[i]->setText(value == 100
+                ? QStringLiteral("✓") : QString::number(i + 1));
+            sectionProgressIcons[i]->setProperty("complete", value == 100);
+            sectionProgressIcons[i]->style()->unpolish(sectionProgressIcons[i]);
+            sectionProgressIcons[i]->style()->polish(sectionProgressIcons[i]);
+        }
+    }
+
+    void updatePreviewPageCount() {
+        if (!preview || !previewPageCount) return;
+        const int pageHeight = qMax(1, preview->viewport()->height());
+        const int scrollMaximum = preview->verticalScrollBar()->maximum();
+        const int pageTotal = qMax(1, (scrollMaximum + pageHeight - 1) / pageHeight + 1);
+        const int page = qMin(pageTotal, preview->verticalScrollBar()->value() / pageHeight + 1);
+        previewPageCount->setText(QString("Page %1 of %2").arg(page).arg(pageTotal));
     }
 
     void updateResponsiveLayout() {
@@ -650,26 +814,25 @@ private:
         layoutMode = nextMode;
         responsiveLayoutInitialized = true;
         navigationPanel->setVisible(nextMode == LayoutMode::Wide);
+        workspaceDivider->setVisible(nextMode == LayoutMode::Wide);
         compactNavigationRow->setVisible(nextMode != LayoutMode::Wide);
         workspaceSplitter->setOrientation(nextMode == LayoutMode::Stacked
                                           ? Qt::Vertical : Qt::Horizontal);
-        headerLayout->setDirection(pageWidth < 720 ? QBoxLayout::TopToBottom
+        headerLayout->setDirection(pageWidth < 980 ? QBoxLayout::TopToBottom
                                                    : QBoxLayout::LeftToRight);
-        actionLayout->setDirection(pageWidth < 390 ? QBoxLayout::TopToBottom
+        actionLayout->setDirection(pageWidth < 520 ? QBoxLayout::TopToBottom
                                                    : QBoxLayout::LeftToRight);
 
         if (!modeChanged) return;
         const int splitterWidth = qMax(320, workspaceSplitter->width());
         if (nextMode == LayoutMode::Wide) {
-            const int navWidth = qBound(190, splitterWidth * 18 / 100, 250);
-            const int remaining = qMax(760, splitterWidth - navWidth - 16);
-            const int editWidth = remaining * 47 / 100;
-            workspaceSplitter->setSizes({ navWidth, editWidth, remaining - editWidth });
+            workspaceSplitter->setSizes({ splitterWidth * 54 / 100,
+                                           splitterWidth * 46 / 100 });
         } else if (nextMode == LayoutMode::Compact) {
-            const int editWidth = splitterWidth * 49 / 100;
-            workspaceSplitter->setSizes({ 0, editWidth, splitterWidth - editWidth });
+            workspaceSplitter->setSizes({ splitterWidth * 54 / 100,
+                                           splitterWidth * 46 / 100 });
         } else {
-            workspaceSplitter->setSizes({ 0, 480, 520 });
+            workspaceSplitter->setSizes({ 520, 480 });
         }
     }
 
@@ -889,8 +1052,9 @@ private:
     }
 
     void refreshPreview() {
-        if (preview) preview->setHtml(ResumeDocumentRenderer::html(data));
+        if (preview) preview->setHtml(ResumeDocumentRenderer::html(data, previewZoomPercent));
         refreshScore();
+        QTimer::singleShot(0, this, [this]() { updatePreviewPageCount(); });
     }
 
     void refreshScore() {
@@ -898,6 +1062,7 @@ private:
         const ResumeScore score = ResumeScorer::evaluate(data);
         scoreLabel->setText(QString("Resume strength  %1%").arg(score.percent));
         scoreBar->setValue(score.percent);
+        updateSectionProgress();
         scoreBar->setProperty("tone", score.percent >= 80 ? "forest"
                                      : score.percent >= 50 ? "amber" : "danger");
         scoreBar->style()->unpolish(scoreBar);
@@ -919,26 +1084,50 @@ private:
         statusLabel->style()->polish(statusLabel);
     }
 
-    void saveResume() {
+    bool saveResume() {
         collectScalarFields();
         if (data.fullName.isEmpty()) {
             setStatus("Enter your full name before saving.", true);
             nameEdit->setFocus();
-            return;
+            return false;
         }
         const QString emailError = Validator::emailError(data.email);
         if (!emailError.isEmpty()) {
             setStatus(emailError, true);
             emailEdit->setFocus();
-            return;
+            return false;
         }
         const QString error = repository.save(studentEmail, data);
         if (!error.isEmpty()) {
             setStatus(error, true);
-            return;
+            return false;
         }
         dirty = false;
         setStatus("Resume saved on this device.", false);
+        refreshPreview();
+        return true;
+    }
+
+    void importFromProfile() {
+        const auto student = ctx.store->findStudent(studentEmail);
+        if (!student) {
+            setStatus("Your student profile could not be loaded.", true);
+            return;
+        }
+        data.fullName = student->getName();
+        data.email = student->getEmail();
+        data.technicalSkills = student->getSkills();
+        if (data.education.isEmpty() && !student->getCourse().trimmed().isEmpty()) {
+            ResumeItem education;
+            education.title = student->getCourse();
+            education.score = student->getCgpa();
+            if (student->getBatchYear() > 0)
+                education.year = QString::number(student->getBatchYear());
+            data.education.append(education);
+        }
+        populateEditor();
+        dirty = true;
+        setStatus("Profile details imported. Save your resume to keep these changes.", false);
         refreshPreview();
     }
 

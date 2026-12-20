@@ -170,6 +170,13 @@ private slots:
         QVERIFY(!modernName.isNull());
         QVERIFY(qAbs(modernName.charFormat().fontPointSize() - 30.0) < 0.1);
         templateCombo->setCurrentText("Minimal");
+        auto *zoom = page.findChild<QComboBox *>("resumePreviewZoom");
+        QVERIFY(zoom);
+        zoom->setCurrentText("125%");
+        QTextCursor zoomedName = preview->document()->find("Jordan A. Student");
+        QVERIFY(!zoomedName.isNull());
+        QVERIFY(qAbs(zoomedName.charFormat().fontPointSize() - 26.25) < 0.1);
+        zoom->setCurrentText("100%");
 
         const auto projectSections = sectionNav->findItems("Projects", Qt::MatchExactly);
         QVERIFY(!projectSections.isEmpty());
@@ -204,7 +211,7 @@ private slots:
                     ->toPlainText().contains("Study Planner"));
     }
 
-    void pageAdaptsThreePanelWorkspaceToWindowWidth() {
+    void pageAdaptsTwoPanelWorkspaceToWindowWidth() {
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
         DataStore store(":memory:");
@@ -212,28 +219,42 @@ private slots:
         Ctx context{ &store, &student, {}, {} };
         ResumeStudioPage page(context, directory.path());
         auto *splitter = page.findChild<QSplitter *>("resumeWorkspaceSplitter");
+        auto *workspace = page.findChild<QWidget *>("resumeWorkspacePanel");
         auto *navigation = page.findChild<QWidget *>("resumeNavigationPanel");
+        auto *workspaceDivider = page.findChild<QWidget *>("resumeWorkspaceDivider");
+        auto *editor = page.findChild<QWidget *>("resumeEditorPanel");
         auto *sectionNav = page.findChild<QListWidget *>("resumeSectionNav");
         auto *sectionSelect = page.findChild<QComboBox *>("resumeSectionSelect");
         auto *compactNavigation = page.findChild<QWidget *>("resumeCompactNavigation");
         auto *sectionStack = page.findChild<QStackedWidget *>("resumeEditorStack");
-        QVERIFY(splitter && navigation && sectionNav && sectionSelect &&
+        auto *sectionProgress = page.findChild<QProgressBar *>("resumeSectionProgress0");
+        auto *pageCount = page.findChild<QLabel *>("resumePreviewPageCount");
+        auto *saveContinue = page.findChild<QPushButton *>("resumeSaveContinue");
+        QVERIFY(splitter && workspace && navigation && workspaceDivider && editor &&
+                sectionNav && sectionSelect &&
+                sectionProgress && pageCount && saveContinue &&
                 compactNavigation && sectionStack);
+        QCOMPARE(splitter->count(), 2);
+        QVERIFY(workspace->layout()->indexOf(navigation) >= 0);
+        QVERIFY(workspace->layout()->indexOf(workspaceDivider) >= 0);
+        QVERIFY(workspace->layout()->indexOf(editor) >= 0);
         QCOMPARE(sectionNav->count(), 8);
         for (int row = 0; row < sectionNav->count(); ++row)
             QCOMPARE(sectionNav->item(row)->sizeHint().height(), 54);
+        QCOMPARE(sectionProgress->value(), 33);
+        QVERIFY(sectionNav->itemWidget(sectionNav->item(0)));
 
         page.resize(1360, 820);
         page.show();
         QCoreApplication::processEvents();
         QCOMPARE(splitter->orientation(), Qt::Horizontal);
         QVERIFY(!navigation->isHidden());
+        QVERIFY(!workspaceDivider->isHidden());
         QVERIFY(compactNavigation->isHidden());
         const QList<int> wideSizes = splitter->sizes();
-        QCOMPARE(wideSizes.size(), 3);
-        QVERIFY(wideSizes[0] >= 180);
+        QCOMPARE(wideSizes.size(), 2);
+        QVERIFY(wideSizes[0] >= 420);
         QVERIFY(wideSizes[1] >= 360);
-        QVERIFY(wideSizes[2] >= 360);
 
         sectionNav->setCurrentRow(4);
         QCOMPARE(sectionStack->currentIndex(), 4);
@@ -249,6 +270,7 @@ private slots:
         QCoreApplication::processEvents();
         QCOMPARE(splitter->orientation(), Qt::Horizontal);
         QVERIFY(navigation->isHidden());
+        QVERIFY(workspaceDivider->isHidden());
         QVERIFY(!compactNavigation->isHidden());
 
         page.resize(760, 820);
@@ -258,6 +280,30 @@ private slots:
         QVERIFY(!compactNavigation->isHidden());
         QCOMPARE(sectionSelect->currentIndex(), 4);
         QVERIFY(splitter->width() <= page.viewport()->width());
+    }
+
+    void importsStudentProfileIntoResume() {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        DataStore store(":memory:");
+        store.setActor("rahul.sharma@placebridge.edu");
+        const auto studentRecord = store.findStudent("rahul.sharma@placebridge.edu");
+        QVERIFY(studentRecord);
+        Student student(*studentRecord);
+        Ctx context{ &store, &student, {}, {} };
+        ResumeStudioPage page(context, directory.path());
+        page.resize(1200, 800);
+        page.show();
+        QCoreApplication::processEvents();
+
+        auto *import = page.findChild<QPushButton *>("importResumeProfile");
+        QVERIFY(import);
+        import->click();
+        QCOMPARE(page.findChild<QLineEdit *>("resumeName")->text(), student.getName());
+        QCOMPARE(page.findChild<QLineEdit *>("resumeEmail")->text(), student.getEmail());
+        QCOMPARE(page.findChild<QTextEdit *>("resumeSkills")->toPlainText(), student.getSkills());
+        QCOMPARE(page.findChild<QListWidget *>("educationList")->count(), 1);
+        QVERIFY(page.findChild<QLabel *>("resumeStatus")->text().contains("Profile details imported"));
     }
 };
 

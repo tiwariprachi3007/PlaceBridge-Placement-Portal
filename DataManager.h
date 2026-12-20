@@ -7,10 +7,39 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QRegularExpression>
 #include <QString>
 #include <QStringList>
 #include <QTextStream>
 #include <utility>
+
+inline QString normalizeBranchName(const QString &branch) {
+    const QString value = branch.trimmed().simplified();
+    QString compact = value.toCaseFolded();
+    compact.remove(QRegularExpression(QStringLiteral("[^a-z0-9]")));
+    if (compact.startsWith(QStringLiteral("btech")))
+        compact.remove(0, 5);
+    if (compact == "cse" || compact == "cs" || compact == "computerscience" ||
+        compact == "computerscienceengineering" || compact == "computerengineering")
+        return QStringLiteral("B.Tech CSE");
+    if (compact == "it" || compact == "informationtechnology")
+        return QStringLiteral("B.Tech IT");
+    if (compact == "ece" || compact == "ec" || compact == "electronicsandcommunication" ||
+        compact == "electronicscommunication" || compact == "electronicsandcommunicationengineering" ||
+        compact == "electronicscomm" || compact == "electronicsandcomm")
+        return QStringLiteral("B.Tech ECE");
+    if (compact == "ee" || compact == "electrical" || compact == "electricalengineering" ||
+        compact == "electricaleng")
+        return QStringLiteral("B.Tech Electrical");
+    if (compact == "me" || compact == "mechanical" || compact == "mechanicalengineering" ||
+        compact == "mechanicaleng")
+        return QStringLiteral("B.Tech Mechanical");
+    if (compact == "ce" || compact == "civil" || compact == "civilengineering")
+        return QStringLiteral("B.Tech Civil");
+    if (compact == "che" || compact == "chemical" || compact == "chemicalengineering")
+        return QStringLiteral("B.Tech Chemical");
+    return value.isEmpty() ? QStringLiteral("Unassigned") : value;
+}
 
 //abstraction: The User class is an abstract base class that defines the common interface and behavior for different types of users in the system. It provides pure virtual functions that must be implemented by derived classes, allowing for polymorphic behavior when working with different user types.
 class User {
@@ -98,6 +127,9 @@ struct Application {
     QString student, company, role, status;
     QString scorecard = {};
     QString offerDecision = {};
+    QString appliedAt = {};
+    qint64 resumeDocumentId = 0;
+    QString offerCtc = {};
 
     // Stable identity of the drive this application belongs to, used as a hash key
     // so pages can join applications to drives without a query per row.
@@ -127,6 +159,15 @@ struct Application {
 struct Event {
     QDate date;
     QString time, title, type, detail, company, state;
+    QString candidateEmail, role, interviewStage, mode, panel;
+    int durationMinutes = 60;
+    qint64 id = 0;
+};
+
+struct ApplicationHistory {
+    qint64 id = 0;
+    QString student, company, role, status, details, actor;
+    QDateTime changedAt;
 };
 
 struct Account {
@@ -151,6 +192,8 @@ struct VaultDocument {
     QString name;
     QByteArray content;
     bool verified = false;
+    QString category = "Supporting Document";
+    QString uploadedAt;
 };
 
 class DataStore : public QObject {
@@ -203,6 +246,10 @@ class DataStore : public QObject {
         return pattern.match(email.trimmed()).hasMatch();
     }
 
+    static QString nonNullText(const QString &text) {
+        return text.isNull() ? QStringLiteral("") : text;
+    }
+
     bool canReadStudent(const QString &email) const {
         const Permissions::Role role = actorRoleId();
         if (Permissions::isAdmin(role)) return true;
@@ -227,12 +274,28 @@ class DataStore : public QObject {
 
     std::optional<Student> findStudentForPermission(const QString &email) const {
         QSqlQuery q(db);
-        q.prepare("SELECT name,email,course,cgpa,status,roll_no,skills,test_score FROM students WHERE email=?");
+        q.prepare("SELECT name,email,course,cgpa,status,roll_no,skills,test_score,backlogs,batch_year,"
+                  "verified,projects,achievements,links FROM students WHERE email=?");
         q.addBindValue(email);
         if (!q.exec() || !q.next()) return std::nullopt;
-        return Student(q.value(0).toString(), q.value(1).toString(), q.value(2).toString(),
-                       q.value(3).toString(), q.value(4).toString(), q.value(5).toString(),
-                       q.value(6).toString(), q.value(7).toString());
+        Student student(q.value(0).toString(), q.value(1).toString(), q.value(2).toString(),
+                        q.value(3).toString(), q.value(4).toString(), q.value(5).toString(),
+                        q.value(6).toString(), q.value(7).toString());
+        student.setBacklogs(q.value(8).toInt());
+        student.setBatchYear(q.value(9).toInt());
+        student.setVerified(q.value(10).toInt() != 0);
+        student.setProjects(q.value(11).toString());
+        student.setAchievements(q.value(12).toString());
+        student.setLinks(q.value(13).toString());
+        return student;
+    }
+
+    std::optional<Student> findStudentForPermissionByName(const QString &name) const {
+        QSqlQuery q(db);
+        q.prepare("SELECT email FROM students WHERE name=? COLLATE NOCASE");
+        q.addBindValue(name);
+        if (!q.exec() || !q.next()) return std::nullopt;
+        return findStudentForPermission(q.value(0).toString());
     }
 
     QString studentNameForEmail(const QString &email) const {
@@ -265,6 +328,52 @@ class DataStore : public QObject {
         q.addBindValue(student);
         q.addBindValue(account->extra);
         return q.exec() && q.next();
+    }
+
+    QStringList candidateDriveRequirementFailures(const Student &student,
+                                                   const Company &drive) const {
+        QStringList failures;
+        bool cgpaOk = false;
+        const double minimumCgpa = drive.getMinCgpa().toDouble(&cgpaOk);
+        if (cgpaOk && student.cgpaValue() < minimumCgpa)
+            failures.append(QString("CGPA is below the %1 cutoff.").arg(drive.getMinCgpa()));
+        if (!drive.allowsBranch(student.branch()))
+            failures.append("Branch is not eligible for this role.");
+        if (drive.getMaxBacklogs() >= 0 && student.getBacklogs() > drive.getMaxBacklogs())
+            failures.append(QString("At most %1 active backlog(s) are allowed.")
+                                .arg(drive.getMaxBacklogs()));
+        if (drive.getMinTestScore() >= 0 && student.testValue() < drive.getMinTestScore())
+            failures.append(QString("Online test score must be at least %1.")
+                                .arg(drive.getMinTestScore()));
+        if (drive.requiresVerifiedResume()) {
+            QSqlQuery resume(db);
+            resume.prepare("SELECT 1 FROM documents WHERE student_email=? AND category='Resume' "
+                           "AND verified=1 LIMIT 1");
+            resume.addBindValue(student.getEmail());
+            if (!resume.exec()) {
+                reportQueryError(resume, "Checking verified candidate resume");
+                failures.append("Could not verify the resume requirement.");
+            } else if (!resume.next()) {
+                failures.append("A verified resume is required.");
+            }
+        }
+        return failures;
+    }
+
+    bool recordApplicationHistory(const QString &student, const QString &company,
+                                 const QString &role, const QString &status,
+                                 const QString &details = {}) {
+        QSqlQuery q(db);
+        q.prepare("INSERT INTO application_history(student,company,role,status,details,actor,changed_at) "
+                  "VALUES(?,?,?,?,?,?,?)");
+        q.addBindValue(student);
+        q.addBindValue(company);
+        q.addBindValue(role);
+        q.addBindValue(status);
+        q.addBindValue(nonNullText(details));
+        q.addBindValue(nonNullText(actorEmail));
+        q.addBindValue(QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs));
+        return q.exec() || reportQueryError(q, "Recording application history");
     }
 
     // The actor's own account row (its `extra` column carries the recruiter's
@@ -386,6 +495,66 @@ class DataStore : public QObject {
         return true;
     }
 
+    bool normalizeStoredBranches() {
+        QSqlQuery rows(db);
+        if (!rows.exec("SELECT email,course FROM students"))
+            return reportQueryError(rows, "Reading student branches for normalization");
+        QVector<QPair<QString, QString>> updates;
+        while (rows.next()) {
+            const QString email = rows.value(0).toString();
+            const QString course = rows.value(1).toString();
+            const QString normalized = normalizeBranchName(course);
+            if (normalized != course) updates.append({ normalized, email });
+        }
+        rows.finish();
+        QSqlQuery coordinators(db);
+        if (!coordinators.exec("SELECT email,extra FROM accounts WHERE lower(role)='coordinator'"))
+            return reportQueryError(coordinators, "Reading coordinator branches for normalization");
+        QVector<QPair<QString, QString>> coordinatorUpdates;
+        while (coordinators.next()) {
+            const QString email = coordinators.value(0).toString();
+            const QString branch = coordinators.value(1).toString();
+            const QString normalized = normalizeBranchName(branch);
+            if (normalized != branch) coordinatorUpdates.append({ normalized, email });
+        }
+        coordinators.finish();
+        if (updates.isEmpty() && coordinatorUpdates.isEmpty()) return true;
+        if (!db.transaction()) {
+            lastErrorText = "Could not start student branch normalization: " + db.lastError().text();
+            AppLogger::write("ERROR", lastErrorText);
+            return false;
+        }
+        QSqlQuery update(db);
+        update.prepare("UPDATE students SET course=? WHERE email=?");
+        for (const auto &entry : updates) {
+            update.bindValue(0, entry.first);
+            update.bindValue(1, entry.second);
+            if (!update.exec()) {
+                reportQueryError(update, "Normalizing stored student branch");
+                db.rollback();
+                return false;
+            }
+        }
+        QSqlQuery updateCoordinator(db);
+        updateCoordinator.prepare("UPDATE accounts SET extra=? WHERE email=?");
+        for (const auto &entry : coordinatorUpdates) {
+            updateCoordinator.bindValue(0, entry.first);
+            updateCoordinator.bindValue(1, entry.second);
+            if (!updateCoordinator.exec()) {
+                reportQueryError(updateCoordinator, "Normalizing coordinator branch");
+                db.rollback();
+                return false;
+            }
+        }
+        if (!db.commit()) {
+            lastErrorText = "Could not commit student branch normalization: " + db.lastError().text();
+            AppLogger::write("ERROR", lastErrorText);
+            db.rollback();
+            return false;
+        }
+        return true;
+    }
+
     bool createSchema() {
         const QStringList statements = {
             "CREATE TABLE IF NOT EXISTS students ("
@@ -401,14 +570,22 @@ class DataStore : public QObject {
             "drive_date TEXT NOT NULL, min_cgpa TEXT NOT NULL DEFAULT '', allowed_branches TEXT NOT NULL DEFAULT '',"
             "approved INTEGER NOT NULL DEFAULT 1, job_description TEXT NOT NULL DEFAULT '',"
             "eligibility TEXT NOT NULL DEFAULT '', rounds TEXT NOT NULL DEFAULT '',"
+            "application_deadline TEXT NOT NULL DEFAULT '', max_backlogs INTEGER NOT NULL DEFAULT 0,"
+            "min_test_score INTEGER NOT NULL DEFAULT -1, verified_resume_required INTEGER NOT NULL DEFAULT 0,"
+            "branch_quotas TEXT NOT NULL DEFAULT '',"
             "PRIMARY KEY(company, role))",
             "CREATE TABLE IF NOT EXISTS applications ("
             "student TEXT NOT NULL, company TEXT NOT NULL, role TEXT NOT NULL, status TEXT NOT NULL,"
             "offer_decision TEXT NOT NULL DEFAULT '', scorecard TEXT NOT NULL DEFAULT '',"
+            "applied_at TEXT NOT NULL DEFAULT '', resume_document_id INTEGER NOT NULL DEFAULT 0,"
+            "offer_ctc TEXT NOT NULL DEFAULT '',"
             "PRIMARY KEY(student, company, role))",
             "CREATE TABLE IF NOT EXISTS events ("
             "id INTEGER PRIMARY KEY AUTOINCREMENT, event_date TEXT NOT NULL, event_time TEXT NOT NULL,"
-            "title TEXT NOT NULL, type TEXT NOT NULL, detail TEXT NOT NULL, company TEXT NOT NULL, state TEXT NOT NULL)",
+            "title TEXT NOT NULL, type TEXT NOT NULL, detail TEXT NOT NULL, company TEXT NOT NULL, state TEXT NOT NULL,"
+            "candidate_email TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT '',"
+            "interview_stage TEXT NOT NULL DEFAULT '', mode TEXT NOT NULL DEFAULT '',"
+            "panel TEXT NOT NULL DEFAULT '', duration_minutes INTEGER NOT NULL DEFAULT 60)",
             "CREATE TABLE IF NOT EXISTS accounts ("
             "email TEXT NOT NULL COLLATE NOCASE PRIMARY KEY, salt TEXT NOT NULL, password_hash TEXT NOT NULL,"
             "role TEXT NOT NULL, name TEXT NOT NULL, extra TEXT NOT NULL DEFAULT '',"
@@ -426,11 +603,18 @@ class DataStore : public QObject {
             "CREATE TABLE IF NOT EXISTS documents ("
             "id INTEGER PRIMARY KEY AUTOINCREMENT, student_email TEXT NOT NULL COLLATE NOCASE,"
             "display_name TEXT NOT NULL, content BLOB NOT NULL, verified INTEGER NOT NULL DEFAULT 0,"
-            "uploaded_at TEXT NOT NULL)",
+            "uploaded_at TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'Supporting Document')",
+            "CREATE TABLE IF NOT EXISTS interview_prep ("
+            "student_email TEXT NOT NULL COLLATE NOCASE, checklist_key TEXT NOT NULL,"
+            "is_complete INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(student_email,checklist_key))",
             "CREATE TABLE IF NOT EXISTS interview_slots ("
             "id INTEGER PRIMARY KEY AUTOINCREMENT, student_email TEXT NOT NULL COLLATE NOCASE,"
             "company TEXT NOT NULL, role TEXT NOT NULL, event_id INTEGER NOT NULL DEFAULT 0,"
             "booked_at TEXT NOT NULL, UNIQUE(student_email,company,role,event_id))",
+            "CREATE TABLE IF NOT EXISTS application_history ("
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, student TEXT NOT NULL, company TEXT NOT NULL,"
+            "role TEXT NOT NULL, status TEXT NOT NULL, details TEXT NOT NULL DEFAULT '',"
+            "actor TEXT NOT NULL DEFAULT '', changed_at TEXT NOT NULL)",
             "CREATE TABLE IF NOT EXISTS feedback ("
             "id INTEGER PRIMARY KEY AUTOINCREMENT, student_email TEXT NOT NULL COLLATE NOCASE,"
             "company TEXT NOT NULL, role TEXT NOT NULL, rating INTEGER NOT NULL, comments TEXT NOT NULL,"
@@ -446,6 +630,7 @@ class DataStore : public QObject {
             "CREATE INDEX IF NOT EXISTS idx_applications_company ON applications(company, role)",
             "CREATE INDEX IF NOT EXISTS idx_events_date ON events(event_date, event_time)",
             "CREATE INDEX IF NOT EXISTS idx_events_company ON events(company)",
+            "CREATE INDEX IF NOT EXISTS idx_application_history_key ON application_history(student,company,role,id)",
             "CREATE INDEX IF NOT EXISTS idx_documents_student ON documents(student_email)",
             "CREATE INDEX IF NOT EXISTS idx_students_name ON students(name)"
         };
@@ -488,13 +673,33 @@ class DataStore : public QObject {
             !ensureColumn("drives", "job_description", "TEXT NOT NULL DEFAULT ''") ||
             !ensureColumn("drives", "eligibility", "TEXT NOT NULL DEFAULT ''") ||
             !ensureColumn("drives", "rounds", "TEXT NOT NULL DEFAULT ''") ||
+            !ensureColumn("drives", "application_deadline", "TEXT NOT NULL DEFAULT ''") ||
+            !ensureColumn("drives", "max_backlogs", "INTEGER NOT NULL DEFAULT 0") ||
+            !ensureColumn("drives", "min_test_score", "INTEGER NOT NULL DEFAULT -1") ||
+            !ensureColumn("drives", "verified_resume_required", "INTEGER NOT NULL DEFAULT 0") ||
+            !ensureColumn("drives", "branch_quotas", "TEXT NOT NULL DEFAULT ''") ||
             !ensureColumn("applications", "offer_decision", "TEXT NOT NULL DEFAULT ''") ||
             !ensureColumn("applications", "scorecard", "TEXT NOT NULL DEFAULT ''") ||
+            !ensureColumn("applications", "applied_at", "TEXT NOT NULL DEFAULT ''") ||
+            !ensureColumn("applications", "resume_document_id", "INTEGER NOT NULL DEFAULT 0") ||
+            !ensureColumn("applications", "offer_ctc", "TEXT NOT NULL DEFAULT ''") ||
+            !ensureColumn("events", "candidate_email", "TEXT NOT NULL DEFAULT ''") ||
+            !ensureColumn("events", "role", "TEXT NOT NULL DEFAULT ''") ||
+            !ensureColumn("events", "interview_stage", "TEXT NOT NULL DEFAULT ''") ||
+            !ensureColumn("events", "mode", "TEXT NOT NULL DEFAULT ''") ||
+            !ensureColumn("events", "panel", "TEXT NOT NULL DEFAULT ''") ||
+            !ensureColumn("events", "duration_minutes", "INTEGER NOT NULL DEFAULT 60") ||
+            !ensureColumn("documents", "category", "TEXT NOT NULL DEFAULT 'Supporting Document'") ||
             !ensureColumn("accounts", "reset_salt", "TEXT NOT NULL DEFAULT ''") ||
             !ensureColumn("accounts", "reset_hash", "TEXT NOT NULL DEFAULT ''") ||
             !ensureColumn("accounts", "reset_expires", "INTEGER NOT NULL DEFAULT 0"))
             return false;
-        return true;
+        return execSql("CREATE INDEX IF NOT EXISTS idx_events_candidate "
+                       "ON events(candidate_email,event_date,event_time)",
+                       "Indexing candidate interviews") &&
+               execSql("CREATE INDEX IF NOT EXISTS idx_events_panel "
+                       "ON events(panel,event_date,event_time)",
+                       "Indexing interview panels");
     }
 
     bool ensureColumn(const QString &table, const QString &column, const QString &definition) {
@@ -541,20 +746,21 @@ class DataStore : public QObject {
                   "VALUES(?,?,?,?,?,?,?,?,?)");
         q.addBindValue(student.getName());
         q.addBindValue(student.getEmail().trimmed().toLower());
-        q.addBindValue(student.getCourse());
+        q.addBindValue(normalizeBranchName(student.getCourse()));
         q.addBindValue(student.getCgpa());
         q.addBindValue(student.getStatus());
         q.addBindValue(student.getRollNo());
         q.addBindValue(student.getSkills());
         q.addBindValue(student.getTestScore());
-        q.addBindValue((student.isVerified() || student.isPlaced()) ? 1 : 0);
+        q.addBindValue(student.isVerified() ? 1 : 0);
         return q.exec() || reportQueryError(q, "Inserting student");
     }
 
     bool insertDrive(const Company &drive) {
         QSqlQuery q(db);
         q.prepare("INSERT INTO drives(company,role,package,status,drive_date,min_cgpa,allowed_branches,"
-                  "job_description,eligibility,rounds,approved) VALUES(?,?,?,?,?,?,?,?,?,?,?)");
+                  "job_description,eligibility,rounds,application_deadline,max_backlogs,min_test_score,"
+                  "verified_resume_required,branch_quotas,approved) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
         q.addBindValue(drive.getName());
         q.addBindValue(drive.getJobRole());
         q.addBindValue(drive.getPackageOffer());
@@ -565,6 +771,11 @@ class DataStore : public QObject {
         q.addBindValue(drive.getJobDescription());
         q.addBindValue(drive.getEligibility());
         q.addBindValue(drive.getRounds());
+        q.addBindValue(nonNullText(drive.getApplicationDeadline()));
+        q.addBindValue(drive.getMaxBacklogs());
+        q.addBindValue(drive.getMinTestScore());
+        q.addBindValue(drive.requiresVerifiedResume() ? 1 : 0);
+        q.addBindValue(nonNullText(drive.getBranchQuotas()));
         const QString role = actorRole();
         q.addBindValue(role.isEmpty() ? (drive.isApproved() ? 1 : 0)
                                       : (Permissions::isAdmin(role) ? 1 : 0));
@@ -573,12 +784,20 @@ class DataStore : public QObject {
 
     bool insertApplication(const Application &application) {
         QSqlQuery q(db);
-        q.prepare("INSERT INTO applications(student,company,role,status) VALUES(?,?,?,?)");
+        q.prepare("INSERT INTO applications(student,company,role,status,applied_at,resume_document_id,offer_ctc) "
+                  "VALUES(?,?,?,?,?,?,?)");
         q.addBindValue(application.student);
         q.addBindValue(application.company);
         q.addBindValue(application.role);
         q.addBindValue(application.status);
-        return q.exec() || reportQueryError(q, "Inserting application");
+        q.addBindValue(application.appliedAt.isEmpty()
+                           ? QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)
+                           : application.appliedAt);
+        q.addBindValue(application.resumeDocumentId);
+        q.addBindValue(nonNullText(application.offerCtc));
+        if (!q.exec()) return reportQueryError(q, "Inserting application");
+        return recordApplicationHistory(application.student, application.company, application.role,
+                                        application.status, "Application created.");
     }
 
     bool seed() {
@@ -744,7 +963,7 @@ public:
         execSql("PRAGMA synchronous = NORMAL", "Tuning SQLite durability");
         execSql("PRAGMA temp_store = MEMORY", "Tuning SQLite temp storage");
         if (!execSql("PRAGMA foreign_keys = ON", "Enabling SQLite foreign keys") ||
-            !createSchema() || !migrateLegacyData() || !seed())
+            !createSchema() || !migrateLegacyData() || !normalizeStoredBranches() || !seed())
             throw std::runtime_error(lastErrorText.toStdString());
     }
 
@@ -901,19 +1120,22 @@ public:
         if (!account || !student || account->extra.compare(company, Qt::CaseInsensitive) != 0 ||
             !recruiterHasStudent(student->getName())) return false;
         QSqlQuery existing(db);
-        existing.prepare("UPDATE applications SET status='Shortlisted' WHERE student=? AND company=? AND role=?");
+        existing.prepare("SELECT status FROM applications WHERE student=? AND company=? AND role=?");
         existing.addBindValue(student->getName());
         existing.addBindValue(company);
         existing.addBindValue(role);
-        if (!existing.exec()) return reportQueryError(existing, "Shortlisting candidate");
-        if (existing.numRowsAffected() == 0) {
+        if (!existing.exec()) return reportQueryError(existing, "Loading candidate application");
+        if (!existing.next()) {
             if (!addApplication({ student->getName(), company, role, "Shortlisted" })) return false;
+            addNotification(studentEmail, "Application shortlisted",
+                            company + " shortlisted your application for " + role + ".", "status_change");
         } else {
-            logActivity("shortlist candidate", student->getName() + " — " + company + " (" + role + ")");
-            emit changed();
+            const QString status = existing.value(0).toString();
+            if (Application{ student->getName(), company, role, status }.stage() != 0 ||
+                !transitionApplications({ Application{ student->getName(), company, role, status } },
+                                        "Shortlisted"))
+                return false;
         }
-        addNotification(studentEmail, "Application shortlisted",
-                        company + " shortlisted your application for " + role + ".", "status_change");
         return true;
     }
 
@@ -943,7 +1165,8 @@ public:
         QSqlQuery q(db);
         const Permissions::Role role = actorRoleId();
         QString sql = "SELECT company,role,package,status,drive_date,min_cgpa,allowed_branches,approved,"
-                      "job_description,eligibility,rounds "
+                      "job_description,eligibility,rounds,application_deadline,max_backlogs,min_test_score,"
+                      "verified_resume_required,branch_quotas "
                       "FROM drives";
         if (Permissions::isStudent(role)) sql += " WHERE approved=1";
         else if (Permissions::isRecruiter(role))
@@ -964,9 +1187,64 @@ public:
             drive.setJobDescription(q.value(8).toString());
             drive.setEligibility(q.value(9).toString());
             drive.setRounds(q.value(10).toString());
+            drive.setApplicationDeadline(q.value(11).toString());
+            drive.setMaxBacklogs(q.value(12).toInt());
+            drive.setMinTestScore(q.value(13).toInt());
+            drive.setVerifiedResumeRequired(q.value(14).toInt() != 0);
+            drive.setBranchQuotas(q.value(15).toString());
             out.append(drive);
         }
         return out;
+    }
+
+    QString placementEligibilityReason(const QString &studentEmail, const Company &drive) const {
+        return placementEligibilityForDrives(studentEmail, { drive })
+            .value(Application::driveKey(drive.getName(), drive.getJobRole()));
+    }
+
+    QHash<QString, QString> placementEligibilityForDrives(
+        const QString &studentEmail, const QVector<Company> &candidateDrives) const {
+        QHash<QString, QString> reasons;
+        if (candidateDrives.isEmpty()) return reasons;
+        if (!isAdminActor()) {
+            for (const Company &drive : candidateDrives)
+                reasons.insert(Application::driveKey(drive.getName(), drive.getJobRole()),
+                    QStringLiteral("Placement-office access is required to evaluate candidate eligibility."));
+            return reasons;
+        }
+        const auto student = findStudent(studentEmail);
+        if (!student) {
+            for (const Company &drive : candidateDrives)
+                reasons.insert(Application::driveKey(drive.getName(), drive.getJobRole()),
+                               QStringLiteral("Student profile is unavailable."));
+            return reasons;
+        }
+        OfferStanding standing;
+        const bool hasStanding = offerStanding(student->getName(), standing);
+        for (const Company &drive : candidateDrives) {
+            QString reason;
+            if (!drive.isApproved())
+                reason = QStringLiteral("The drive is pending placement-office approval.");
+            else if (drive.getDriveStatus() != "Open")
+                reason = QStringLiteral("The role is not accepting applications.");
+            else if (drive.applicationDeadlineDate().isValid() &&
+                     drive.applicationDeadlineDate() < QDate::currentDate())
+                reason = QStringLiteral("The application deadline has passed.");
+            else {
+                const QStringList failures = candidateDriveRequirementFailures(*student, drive);
+                if (!failures.isEmpty())
+                    reason = failures.join(QLatin1Char(' '));
+                else if (!hasStanding)
+                    reason = QStringLiteral(
+                        "Eligibility could not be checked because offer records are unavailable.");
+                else
+                    reason = PlacementPolicy::eligibilityReason(*student, drive,
+                        student->getBacklogs(), student->getBatchYear(), standing.acceptedOffers,
+                        2, QDate::currentDate(), standing.highestCategory);
+            }
+            reasons.insert(Application::driveKey(drive.getName(), drive.getJobRole()), reason);
+        }
+        return reasons;
     }
 
     QString eligibilityForDrive(const QString &studentEmail, const QString &company,
@@ -978,6 +1256,12 @@ public:
         if (!student) return "Student profile is unavailable.";
         const auto drive = findDrive(company, role);
         if (!drive || !drive->isApproved()) return "This drive is pending placement-office approval.";
+        if (drive->getDriveStatus() != "Open") return "This role is not accepting applications.";
+        if (drive->applicationDeadlineDate().isValid() &&
+            drive->applicationDeadlineDate() < QDate::currentDate())
+            return "The application deadline has passed.";
+        const QStringList requirementFailures = candidateDriveRequirementFailures(*student, *drive);
+        if (!requirementFailures.isEmpty()) return requirementFailures.join(" ");
         OfferStanding standing;
         if (!offerStanding(student->getName(), standing))
             return "Eligibility could not be checked. Contact the placement office.";
@@ -1000,11 +1284,27 @@ public:
         const QDate today = QDate::currentDate();
         for (const Company &drive : drives()) {
             const QString key = Application::driveKey(drive.getName(), drive.getJobRole());
-            out.insert(key, drive.isApproved()
-                ? PlacementPolicy::eligibilityReason(*student, drive, student->getBacklogs(),
-                                                     student->getBatchYear(), standing.acceptedOffers,
-                                                     2, today, standing.highestCategory)
-                : QStringLiteral("This drive is pending placement-office approval."));
+            if (!drive.isApproved()) {
+                out.insert(key, QStringLiteral("This drive is pending placement-office approval."));
+                continue;
+            }
+            if (drive.getDriveStatus() != "Open") {
+                out.insert(key, QStringLiteral("This role is not accepting applications."));
+                continue;
+            }
+            if (drive.applicationDeadlineDate().isValid() &&
+                drive.applicationDeadlineDate() < today) {
+                out.insert(key, QStringLiteral("The application deadline has passed."));
+                continue;
+            }
+            const QStringList requirementFailures = candidateDriveRequirementFailures(*student, drive);
+            if (!requirementFailures.isEmpty()) {
+                out.insert(key, requirementFailures.join(" "));
+                continue;
+            }
+            out.insert(key, PlacementPolicy::eligibilityReason(
+                *student, drive, student->getBacklogs(), student->getBatchYear(),
+                standing.acceptedOffers, 2, today, standing.highestCategory));
         }
         return out;
     }
@@ -1012,7 +1312,8 @@ public:
     std::optional<Company> findDrive(const QString &company, const QString &role) const {
         QSqlQuery q(db);
         q.prepare("SELECT company,role,package,status,drive_date,min_cgpa,allowed_branches,approved,"
-                  "job_description,eligibility,rounds FROM drives WHERE company=? AND role=?");
+                  "job_description,eligibility,rounds,application_deadline,max_backlogs,min_test_score,"
+                  "verified_resume_required,branch_quotas FROM drives WHERE company=? AND role=?");
         q.addBindValue(company);
         q.addBindValue(role);
         if (!q.exec()) {
@@ -1027,6 +1328,11 @@ public:
         drive.setJobDescription(q.value(8).toString());
         drive.setEligibility(q.value(9).toString());
         drive.setRounds(q.value(10).toString());
+        drive.setApplicationDeadline(q.value(11).toString());
+        drive.setMaxBacklogs(q.value(12).toInt());
+        drive.setMinTestScore(q.value(13).toInt());
+        drive.setVerifiedResumeRequired(q.value(14).toInt() != 0);
+        drive.setBranchQuotas(q.value(15).toString());
         return drive;
     }
 
@@ -1089,16 +1395,21 @@ public:
         return true;
     }
 
-    bool addStudentDocument(const QString &email, const QString &name, const QByteArray &contents) {
+    bool addStudentDocument(const QString &email, const QString &name, const QByteArray &contents,
+                            const QString &category = "Supporting Document") {
         if (!Permissions::isStudent(actorRoleId()) || actorEmail.compare(email, Qt::CaseInsensitive) != 0 ||
-            contents.isEmpty() || contents.size() > 25 * 1024 * 1024) return false;
+            contents.isEmpty() || contents.size() > 25 * 1024 * 1024 ||
+            !QStringList{ "Resume", "Academic Marksheet", "Semester Marksheet",
+                          "Supporting Document", "Offer Letter" }.contains(category))
+            return false;
         QSqlQuery q(db);
-        q.prepare("INSERT INTO documents(student_email,display_name,content,verified,uploaded_at) "
-                  "VALUES(?,?,?,0,?)");
+        q.prepare("INSERT INTO documents(student_email,display_name,content,verified,uploaded_at,category) "
+                  "VALUES(?,?,?,0,?,?)");
         q.addBindValue(email);
         q.addBindValue(QFileInfo(name).fileName());
         q.addBindValue(contents);
         q.addBindValue(QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs));
+        q.addBindValue(category);
         if (!q.exec()) return reportQueryError(q, "Saving student document");
         logActivity("upload student document", QFileInfo(name).fileName());
         emit changed();
@@ -1108,7 +1419,7 @@ public:
     QVector<VaultDocument> studentDocuments(const QString &email) const {
         if (!canReadStudent(email)) return {};
         QSqlQuery q(db);
-        q.prepare("SELECT id,display_name,content,verified FROM documents "
+        q.prepare("SELECT id,display_name,content,verified,category,uploaded_at FROM documents "
                   "WHERE student_email=? ORDER BY id DESC");
         q.addBindValue(email);
         if (!q.exec()) {
@@ -1118,8 +1429,56 @@ public:
         QVector<VaultDocument> out;
         while (q.next())
             out.append({ q.value(0).toLongLong(), q.value(1).toString(), q.value(2).toByteArray(),
-                         q.value(3).toInt() != 0 });
+                         q.value(3).toInt() != 0, q.value(4).toString(), q.value(5).toString() });
         return out;
+    }
+
+    bool deleteStudentDocument(const QString &email, qint64 documentId) {
+        if (!Permissions::isStudent(actorRoleId()) ||
+            actorEmail.compare(email, Qt::CaseInsensitive) != 0) return false;
+        QSqlQuery q(db);
+        q.prepare("DELETE FROM documents WHERE id=? AND student_email=?");
+        q.addBindValue(documentId);
+        q.addBindValue(email);
+        if (!q.exec()) return reportQueryError(q, "Deleting student document");
+        if (q.numRowsAffected() == 0) return false;
+        logActivity("delete student document", QString::number(documentId));
+        emit changed();
+        return true;
+    }
+
+    QHash<QString, bool> interviewPrepChecklist(const QString &email) const {
+        QHash<QString, bool> result;
+        if (!Permissions::isStudent(actorRoleId()) ||
+            actorEmail.compare(email, Qt::CaseInsensitive) != 0) return result;
+        QSqlQuery q(db);
+        q.prepare("SELECT checklist_key,is_complete FROM interview_prep WHERE student_email=?");
+        q.addBindValue(email);
+        if (!q.exec()) {
+            reportQueryError(q, "Loading interview preparation checklist");
+            return result;
+        }
+        while (q.next()) result.insert(q.value(0).toString(), q.value(1).toBool());
+        return result;
+    }
+
+    bool setInterviewPrepChecklist(const QString &email, const QString &key, bool complete) {
+        static const QStringList allowed = {
+            "resume_reviewed", "technical_revised", "aptitude_completed",
+            "company_researched", "hr_prepared", "documents_ready"
+        };
+        if (!Permissions::isStudent(actorRoleId()) ||
+            actorEmail.compare(email, Qt::CaseInsensitive) != 0 || !allowed.contains(key))
+            return false;
+        QSqlQuery q(db);
+        q.prepare("INSERT INTO interview_prep(student_email,checklist_key,is_complete) VALUES(?,?,?) "
+                  "ON CONFLICT(student_email,checklist_key) DO UPDATE SET is_complete=excluded.is_complete");
+        q.addBindValue(email);
+        q.addBindValue(key);
+        q.addBindValue(complete ? 1 : 0);
+        if (!q.exec()) return reportQueryError(q, "Saving interview preparation checklist");
+        emit changed();
+        return true;
     }
 
     bool verifyDocument(qint64 documentId) {
@@ -1199,10 +1558,11 @@ public:
         const Permissions::Role role = actorRoleId();
         const bool coordinator = Permissions::isCoordinator(role);
         const auto account = coordinator ? actorAccount() : std::optional<Account>();
-        const QString targetBranch = branch.trimmed();
+        const QString targetBranch = branch.trimmed().isEmpty()
+            ? QString() : normalizeBranchName(branch);
         if ((!isAdminActor() && !coordinator) || message.trimmed().isEmpty() ||
             (coordinator && (!account || targetBranch.isEmpty() ||
-                             targetBranch.compare(account->extra, Qt::CaseInsensitive) != 0)))
+                             targetBranch != normalizeBranchName(account->extra))))
             return false;
         QSqlQuery q(db);
         q.prepare("INSERT INTO announcements(branch,message,created_at,author) VALUES(?,?,?,?)");
@@ -1214,8 +1574,8 @@ public:
         QSqlQuery recipients(db);
         recipients.prepare(branch.trimmed().isEmpty()
             ? "SELECT email FROM students"
-            : "SELECT email FROM students WHERE course LIKE ?");
-        if (!targetBranch.isEmpty()) recipients.addBindValue("%" + targetBranch + "%");
+            : "SELECT email FROM students WHERE course=?");
+        if (!targetBranch.isEmpty()) recipients.addBindValue(targetBranch);
         if (!recipients.exec()) return reportQueryError(recipients, "Loading announcement recipients");
         QStringList emails;
         while (recipients.next()) emails.append(recipients.value(0).toString());
@@ -1230,34 +1590,127 @@ public:
         const Permissions::Role userRole = actorRoleId();
         if ((!Permissions::isAdmin(userRole) && !Permissions::isRecruiter(userRole)) ||
             event.type.compare("Interview", Qt::CaseInsensitive) != 0) return {};
-        QString companyRestriction;
         if (Permissions::isRecruiter(userRole)) {
             const auto account = actorAccount();
             if (!account || account->extra.compare(event.company, Qt::CaseInsensitive) != 0)
                 return "Recruiters can schedule interviews only for their own company.";
-            companyRestriction = " AND proposed.company=?";
         }
-        QSqlQuery conflict(db);
-        conflict.prepare(
-            "SELECT DISTINCT s.name FROM events e "
-            "JOIN applications existing ON existing.company=e.company "
-            "JOIN applications proposed ON proposed.student=existing.student "
-            "JOIN students s ON s.name=proposed.student "
-            "WHERE e.event_date=? AND e.event_time=? AND lower(e.type)='interview' "
-            "AND e.company<>? AND proposed.company=?" + companyRestriction + " LIMIT 5");
-        conflict.addBindValue(event.date.toString("yyyy-MM-dd"));
-        conflict.addBindValue(event.time);
-        conflict.addBindValue(event.company);
-        conflict.addBindValue(event.company);
-        if (Permissions::isRecruiter(userRole)) conflict.addBindValue(event.company);
-        if (!conflict.exec()) {
-            reportQueryError(conflict, "Checking interview conflicts");
+        const QTime proposedStart = QTime::fromString(event.time, "HH:mm");
+        if (!event.date.isValid() || !proposedStart.isValid() ||
+            event.durationMinutes < 15 || event.durationMinutes > 480)
+            return "Choose a valid date, start time, and interview duration.";
+        if (event.date < QDate::currentDate())
+            return "Interviews cannot be scheduled in the past.";
+        if (!event.candidateEmail.isEmpty()) {
+            if (event.role.trimmed().isEmpty() || event.interviewStage.trimmed().isEmpty() ||
+                event.panel.trimmed().isEmpty() ||
+                (event.mode.compare("Online", Qt::CaseInsensitive) != 0 &&
+                 event.mode.compare("Offline", Qt::CaseInsensitive) != 0))
+                return "Candidate, role, interview stage, mode, and panel are required.";
+            const QStringList requirements = recruiterInterviewRequirements(
+                event.candidateEmail, event.company, event.role);
+            if (!requirements.isEmpty()) return requirements.join("\n");
+        }
+
+        QString candidateName;
+        if (!event.candidateEmail.isEmpty()) candidateName = studentNameForEmail(event.candidateEmail);
+        if (!event.candidateEmail.isEmpty()) {
+            QSqlQuery duplicateStage(db);
+            duplicateStage.prepare("SELECT 1 FROM events WHERE lower(candidate_email)=lower(?) "
+                "AND company=? AND role=? AND interview_stage=? AND lower(type)='interview' "
+                "AND state<>'Cancelled' LIMIT 1");
+            duplicateStage.addBindValue(event.candidateEmail);
+            duplicateStage.addBindValue(event.company);
+            duplicateStage.addBindValue(event.role);
+            duplicateStage.addBindValue(event.interviewStage);
+            if (!duplicateStage.exec()) {
+                reportQueryError(duplicateStage, "Checking duplicate candidate interview stage");
+                return "Could not check for duplicate interview stages. Please retry.";
+            }
+            if (duplicateStage.next())
+                return "This interview stage is already scheduled for the selected candidate.";
+        }
+        QSqlQuery existing(db);
+        existing.prepare("SELECT event_time,title,company,candidate_email,role,interview_stage,"
+                         "panel,duration_minutes,state FROM events "
+                         "WHERE event_date=? AND lower(type)='interview' AND id<>?");
+        existing.addBindValue(event.date.toString("yyyy-MM-dd"));
+        existing.addBindValue(event.id);
+        if (!existing.exec()) {
+            reportQueryError(existing, "Checking interview conflicts");
             return "Could not check interview conflicts. Please retry.";
         }
-        QStringList names;
-        while (conflict.next()) names.append(conflict.value(0).toString());
-        if (names.isEmpty()) return {};
-        return "Interview time conflicts for candidates: " + names.join(", ");
+        QStringList conflicts;
+        while (existing.next()) {
+            const QString state = existing.value(8).toString();
+            if (state.compare("Completed", Qt::CaseInsensitive) == 0 ||
+                state.compare("Cancelled", Qt::CaseInsensitive) == 0) continue;
+            const QTime existingStart = QTime::fromString(existing.value(0).toString(), "HH:mm");
+            if (!existingStart.isValid()) continue;
+            const int existingDuration = qBound(15, existing.value(7).toInt(), 480);
+            const bool overlaps = proposedStart < existingStart.addSecs(existingDuration * 60) &&
+                                  existingStart < proposedStart.addSecs(event.durationMinutes * 60);
+            if (!overlaps) continue;
+            const QString existingCandidate = existing.value(3).toString();
+            const bool sameCandidate = !event.candidateEmail.isEmpty() &&
+                (!existingCandidate.isEmpty()
+                    ? existingCandidate.compare(event.candidateEmail, Qt::CaseInsensitive) == 0
+                    : existing.value(1).toString().compare(
+                          "Interview: " + candidateName, Qt::CaseInsensitive) == 0);
+            const bool samePanel = !event.panel.trimmed().isEmpty() &&
+                event.panel.compare(existing.value(6).toString(), Qt::CaseInsensitive) == 0;
+            bool legacyCandidateOverlap = false;
+            if (existingCandidate.isEmpty() &&
+                existing.value(2).toString().compare(event.company, Qt::CaseInsensitive) != 0) {
+                QSqlQuery sharedApplications(db);
+                if (!candidateName.isEmpty()) {
+                    sharedApplications.prepare(
+                        "SELECT 1 FROM applications a JOIN applications b ON b.student=a.student "
+                        "WHERE a.student=? AND a.company=? AND b.company=? LIMIT 1");
+                    sharedApplications.addBindValue(candidateName);
+                    sharedApplications.addBindValue(existing.value(2).toString());
+                    sharedApplications.addBindValue(event.company);
+                } else {
+                    sharedApplications.prepare(
+                        "SELECT 1 FROM applications a JOIN applications b ON b.student=a.student "
+                        "WHERE a.company=? AND b.company=? LIMIT 1");
+                    sharedApplications.addBindValue(existing.value(2).toString());
+                    sharedApplications.addBindValue(event.company);
+                }
+                if (!sharedApplications.exec()) {
+                    reportQueryError(sharedApplications, "Checking legacy interview candidate overlap");
+                    return "Could not check interview conflicts. Please retry.";
+                }
+                legacyCandidateOverlap = sharedApplications.next();
+            }
+            if (sameCandidate || samePanel || legacyCandidateOverlap) {
+                conflicts.append(QString("%1 (%2)")
+                    .arg(sameCandidate || legacyCandidateOverlap ? "Candidate" : "Panel",
+                         existing.value(0).toString()));
+            }
+        }
+        if (!conflicts.isEmpty())
+            return "The selected candidate or panel already has an overlapping interview: " +
+                   conflicts.join(", ") + ".";
+
+        if (!event.candidateEmail.isEmpty()) {
+            QSqlQuery driveConflict(db);
+            const QString driveDate = event.date.toString("yyyy-MM-dd");
+            driveConflict.prepare("SELECT a.student,d.company,d.role FROM applications a JOIN drives d "
+                                  "ON d.company=a.company AND d.role=a.role WHERE d.drive_date='" +
+                                  driveDate + "'");
+            if (!driveConflict.exec()) {
+                reportQueryError(driveConflict, "Checking candidate drive schedule conflicts");
+                return "Could not check drive schedule conflicts. Please retry.";
+            }
+            while (driveConflict.next()) {
+                if (driveConflict.value(0).toString().compare(candidateName, Qt::CaseInsensitive) != 0)
+                    continue;
+                return QString("The candidate has a drive for %1 (%2) on this date.")
+                    .arg(driveConflict.value(1).toString(), driveConflict.value(2).toString());
+            }
+        }
+        return {};
     }
 
     bool updateCompanyContact(const QString &company, const QString &contactName,
@@ -1307,7 +1760,8 @@ public:
             return false;
         if (!db.transaction()) return false;
         QSqlQuery accepted(db);
-        accepted.prepare("UPDATE applications SET offer_decision='Accepted' WHERE student=? AND company=? "
+        accepted.prepare("UPDATE applications SET status='Offer Accepted',offer_decision='Accepted' "
+                         "WHERE student=? AND company=? "
                          "AND role=? AND status LIKE '%Offer%' AND offer_decision=''");
         accepted.addBindValue(studentName);
         accepted.addBindValue(company);
@@ -1316,15 +1770,45 @@ public:
             db.rollback();
             return false;
         }
+        if (!recordApplicationHistory(studentName, company, role, "Offer Accepted",
+                                      "Candidate accepted the offer.")) {
+            db.rollback();
+            return false;
+        }
+        QVector<Application> otherApplications;
+        QSqlQuery openApplications(db);
+        openApplications.prepare("SELECT company,role,status FROM applications WHERE student=? "
+                                 "AND NOT (company=? AND role=?) AND offer_decision='' "
+                                 "AND status NOT LIKE 'Rejected' AND status NOT LIKE 'Closed%'");
+        openApplications.addBindValue(studentName);
+        openApplications.addBindValue(company);
+        openApplications.addBindValue(role);
+        if (!openApplications.exec()) {
+            reportQueryError(openApplications, "Loading other applications after offer acceptance");
+            db.rollback();
+            return false;
+        }
+        while (openApplications.next())
+            otherApplications.append({ studentName, openApplications.value(0).toString(),
+                openApplications.value(1).toString(), openApplications.value(2).toString() });
+        openApplications.finish();
         QSqlQuery closeOther(db);
         closeOther.prepare("UPDATE applications SET status='Closed - Offer Accepted' "
-                           "WHERE student=? AND NOT (company=? AND role=?) AND offer_decision<>'Accepted'");
+                           "WHERE student=? AND NOT (company=? AND role=?) AND offer_decision='' "
+                           "AND status NOT LIKE 'Rejected' AND status NOT LIKE 'Closed%'");
         closeOther.addBindValue(studentName);
         closeOther.addBindValue(company);
         closeOther.addBindValue(role);
         const bool closed = closeOther.exec();
+        for (const Application &other : otherApplications)
+            if (!recordApplicationHistory(other.student, other.company, other.role,
+                                          "Closed - Offer Accepted",
+                                          "Closed after another offer was accepted.")) {
+                db.rollback();
+                return false;
+            }
         QSqlQuery placed(db);
-        placed.prepare("UPDATE students SET status='Placed', verified=1 WHERE email=?");
+        placed.prepare("UPDATE students SET status='Placed' WHERE email=?");
         placed.addBindValue(studentEmail);
         if (!closed || !placed.exec() || !db.commit()) {
             db.rollback();
@@ -1338,13 +1822,25 @@ public:
     bool declineOffer(const QString &studentEmail, const QString &company, const QString &role) {
         if (!Permissions::isStudent(actorRoleId()) ||
             actorEmail.compare(studentEmail, Qt::CaseInsensitive) != 0) return false;
+        const QString studentName = studentNameForEmail(studentEmail);
+        if (studentName.isEmpty() || !db.transaction()) return false;
         QSqlQuery q(db);
-        q.prepare("UPDATE applications SET offer_decision='Declined' WHERE student=? AND company=? "
-                  "AND role=? AND status LIKE '%Offer%'");
-        q.addBindValue(studentNameForEmail(studentEmail));
+        q.prepare("UPDATE applications SET status='Offer Declined',offer_decision='Declined' "
+                  "WHERE student=? AND company=? AND role=? AND status LIKE '%Offer%' "
+                  "AND offer_decision=''");
+        q.addBindValue(studentName);
         q.addBindValue(company);
         q.addBindValue(role);
-        if (!q.exec() || q.numRowsAffected() == 0) return false;
+        if (!q.exec() || q.numRowsAffected() == 0 ||
+            !recordApplicationHistory(studentName, company, role, "Offer Declined",
+                                      "Candidate declined the offer.")) {
+            db.rollback();
+            return false;
+        }
+        if (!db.commit()) {
+            db.rollback();
+            return false;
+        }
         logActivity("decline offer", company + " — " + role);
         emit changed();
         return true;
@@ -1356,9 +1852,14 @@ public:
         const double package = Util::parseLpa(c.getPackageOffer());
         bool cutoffOk = false;
         const double cutoff = c.getMinCgpa().toDouble(&cutoffOk);
+        const QDate deadline = c.applicationDeadlineDate();
         if (c.getName().trimmed().isEmpty() || c.getJobRole().trimmed().isEmpty() ||
             package <= 0 || !c.date().isValid() || c.date() < QDate::currentDate() ||
-            (cutoffOk && (cutoff < 0 || cutoff > 10))) return false;
+            (cutoffOk && (cutoff < 0 || cutoff > 10)) ||
+            (!c.getApplicationDeadline().trimmed().isEmpty() &&
+             (!deadline.isValid() || deadline < QDate::currentDate() || deadline > c.date())) ||
+            c.getMaxBacklogs() < -1 ||
+            (c.getMinTestScore() < -1 || c.getMinTestScore() > 100)) return false;
         if (Permissions::isRecruiter(role)) {
             const auto account = actorAccount();
             if (!account || account->extra.compare(c.getName(), Qt::CaseInsensitive) != 0) return false;
@@ -1412,7 +1913,8 @@ public:
         QVector<Application> out;
         QSqlQuery q(db);
         const Permissions::Role role = actorRoleId();
-        QString sql = "SELECT student,company,role,status,scorecard,offer_decision FROM applications";
+        QString sql = "SELECT student,company,role,status,scorecard,offer_decision,applied_at,"
+                      "resume_document_id,offer_ctc FROM applications";
         if (Permissions::isStudent(role)) sql += " WHERE student=(SELECT name FROM students WHERE email=?)";
         else if (Permissions::isRecruiter(role))
             sql += " WHERE company=(SELECT extra FROM accounts WHERE email=?)";
@@ -1429,8 +1931,202 @@ public:
         }
         while (q.next())
             out.append({ q.value(0).toString(), q.value(1).toString(), q.value(2).toString(),
-                         q.value(3).toString(), q.value(4).toString(), q.value(5).toString() });
+                         q.value(3).toString(), q.value(4).toString(), q.value(5).toString(),
+                         q.value(6).toString(), q.value(7).toLongLong(), q.value(8).toString() });
         return out;
+    }
+
+    QVector<ApplicationHistory> applicationHistory(const QString &student,
+                                                   const QString &company,
+                                                   const QString &role) const {
+        const Permissions::Role actorRole = actorRoleId();
+        if (Permissions::isRecruiter(actorRole) &&
+            !recruiterOwnsApplication(student, company, role)) return {};
+        if (Permissions::isStudent(actorRole) &&
+            studentNameForEmail(actorEmail).compare(student, Qt::CaseInsensitive) != 0) return {};
+        if (!Permissions::isRecruiter(actorRole) && !Permissions::isStudent(actorRole) &&
+            !Permissions::isAdmin(actorRole)) return {};
+        QSqlQuery q(db);
+        q.prepare("SELECT id,student,company,role,status,details,actor,changed_at "
+                  "FROM application_history WHERE student=? AND company=? AND role=? ORDER BY id");
+        q.addBindValue(student);
+        q.addBindValue(company);
+        q.addBindValue(role);
+        if (!q.exec()) {
+            reportQueryError(q, "Loading application history");
+            return {};
+        }
+        QVector<ApplicationHistory> history;
+        while (q.next())
+            history.append({ q.value(0).toLongLong(), q.value(1).toString(),
+                             q.value(2).toString(), q.value(3).toString(),
+                             q.value(4).toString(), q.value(5).toString(),
+                             q.value(6).toString(),
+                             QDateTime::fromString(q.value(7).toString(), Qt::ISODateWithMs) });
+        return history;
+    }
+
+    QStringList recruiterInterviewRequirements(const QString &studentEmail,
+                                              const QString &company,
+                                              const QString &role) const {
+        QStringList failures;
+        if (!Permissions::isRecruiter(actorRoleId()))
+            return { "Only the company recruiter can schedule this interview." };
+        const auto student = findStudent(studentEmail);
+        if (!student || !recruiterOwnsApplication(student->getName(), company, role))
+            return { "The selected candidate or application is unavailable." };
+        const auto drive = findDrive(company, role);
+        if (!drive) return { "The job role could not be found." };
+        if (!drive->isApproved()) failures.append("The job role is pending placement-office approval.");
+        QSqlQuery application(db);
+        application.prepare("SELECT status FROM applications WHERE student=? AND company=? AND role=?");
+        application.addBindValue(student->getName());
+        application.addBindValue(company);
+        application.addBindValue(role);
+        if (!application.exec() || !application.next())
+            return { "The candidate has no application for this role." };
+        const QString status = application.value(0).toString();
+        const Application record{ student->getName(), company, role, status };
+        if (record.stage() < 1)
+            failures.append("Complete candidate screening before scheduling an interview.");
+        if (record.stage() < 0 || record.stage() >= 3)
+            failures.append("The application is rejected or has already reached the offer stage.");
+        const QStringList requirements = candidateDriveRequirementFailures(*student, *drive);
+        for (const QString &requirement : requirements) failures.append(requirement);
+        const QString rounds = drive->getRounds().toCaseFolded();
+        const bool testRoundRequired = rounds.contains("test") || rounds.contains("aptitude") ||
+                                       rounds.contains("assessment");
+        if (testRoundRequired && student->testValue() < 0)
+            failures.append("The required online test has not been completed.");
+        if (status.contains("test scheduled", Qt::CaseInsensitive))
+            failures.append("The scheduled screening test is not marked complete.");
+        return failures;
+    }
+
+    QStringList offerEligibilityReasons(const QString &studentEmail,
+                                        const QString &company,
+                                        const QString &role) const {
+        QStringList failures;
+        if (!Permissions::isRecruiter(actorRoleId()))
+            return { "Only the company recruiter can extend an offer." };
+        const auto student = findStudent(studentEmail);
+        if (!student || !recruiterOwnsApplication(student->getName(), company, role))
+            return { "The selected candidate or application is unavailable." };
+        const auto drive = findDrive(company, role);
+        if (!drive) return { "The job role could not be found." };
+        if (!drive->isApproved()) failures.append("The job role is pending placement-office approval.");
+        QSqlQuery application(db);
+        application.prepare("SELECT status,offer_decision FROM applications "
+                            "WHERE student=? AND company=? AND role=?");
+        application.addBindValue(student->getName());
+        application.addBindValue(company);
+        application.addBindValue(role);
+        if (!application.exec() || !application.next())
+            return { "The candidate has no application for this role." };
+        const QString status = application.value(0).toString();
+        const Application record{ student->getName(), company, role, status };
+        if (record.stage() != 2)
+            failures.append("The candidate must be at the interview stage before an offer.");
+        if (status.compare("Interview Completed", Qt::CaseInsensitive) != 0)
+            failures.append("Complete the final interview before extending an offer.");
+        if (!application.value(1).toString().isEmpty() || record.stage() >= 3)
+            failures.append("An offer has already been extended for this application.");
+        for (const QString &requirement : candidateDriveRequirementFailures(*student, *drive))
+            failures.append(requirement);
+        return failures;
+    }
+
+    bool extendOffers(const QVector<Application> &selected) {
+        if (!Permissions::isRecruiter(actorRoleId()) || selected.isEmpty()) return false;
+        QSet<QString> keys;
+        QHash<QString, int> selectedByBranch;
+        QHash<QString, int> alreadyOfferedByBranch;
+        QHash<QString, Company> drivesByKey;
+        const QVector<Student> candidates = students();
+        QHash<QString, Student> studentsByName;
+        for (const Student &student : candidates)
+            studentsByName.insert(student.getName(), student);
+        const QVector<Application> allApplications = applications();
+        for (const Application &application : allApplications) {
+            if (application.stage() < 3 ||
+                application.offerDecision.compare("Declined", Qt::CaseInsensitive) == 0) continue;
+            const auto candidate = studentsByName.constFind(application.student);
+            if (candidate == studentsByName.cend()) continue;
+            const QString key = Application::driveKey(application.company, application.role) +
+                                QLatin1Char('\x1e') + candidate->branch().toCaseFolded();
+            ++alreadyOfferedByBranch[key];
+        }
+        for (const Application &application : selected) {
+            const QString applicationKey = application.student + QLatin1Char('\x1f') +
+                Application::driveKey(application.company, application.role);
+            if (keys.contains(applicationKey)) return false;
+            keys.insert(applicationKey);
+            const auto student = findStudentForPermissionByName(application.student);
+            if (!student || !recruiterOwnsApplication(application.student,
+                                                       application.company, application.role) ||
+                !offerEligibilityReasons(student->getEmail(), application.company,
+                                         application.role).isEmpty())
+                return false;
+            const auto drive = findDrive(application.company, application.role);
+            if (!drive || !drive->isApproved()) return false;
+            const QString quotaKey = Application::driveKey(application.company, application.role) +
+                                     QLatin1Char('\x1e') + student->branch().toCaseFolded();
+            ++selectedByBranch[quotaKey];
+            drivesByKey.insert(Application::driveKey(application.company, application.role), *drive);
+        }
+        for (auto it = selectedByBranch.cbegin(); it != selectedByBranch.cend(); ++it) {
+            const int separator = it.key().lastIndexOf(QLatin1Char('\x1e'));
+            if (separator < 0) return false;
+            const QString driveKey = it.key().left(separator);
+            const QString branch = it.key().mid(separator + 1);
+            const auto drive = drivesByKey.constFind(driveKey);
+            if (drive == drivesByKey.cend()) return false;
+            const int quota = drive->branchQuotaFor(branch);
+            if (quota >= 0 && alreadyOfferedByBranch.value(it.key()) + it.value() > quota)
+                return false;
+        }
+        if (!db.transaction()) return false;
+        for (const Application &application : selected) {
+            const auto drive = drivesByKey.constFind(
+                Application::driveKey(application.company, application.role));
+            if (drive == drivesByKey.cend()) {
+                db.rollback();
+                return false;
+            }
+            QSqlQuery update(db);
+            update.prepare("UPDATE applications SET status='Offer Extended',offer_ctc=? "
+                           "WHERE student=? AND company=? AND role=? "
+                           "AND status='Interview Completed' AND offer_decision=''");
+            update.addBindValue(drive->getPackageOffer());
+            update.addBindValue(application.student);
+            update.addBindValue(application.company);
+            update.addBindValue(application.role);
+            if (!update.exec() || update.numRowsAffected() == 0 ||
+                !recordApplicationHistory(application.student, application.company, application.role,
+                                          "Offer Extended", "CTC: " + drive->getPackageOffer())) {
+                db.rollback();
+                return false;
+            }
+            QSqlQuery recipient(db);
+            recipient.prepare("SELECT email FROM students WHERE name=? COLLATE NOCASE");
+            recipient.addBindValue(application.student);
+            if (!recipient.exec()) {
+                reportQueryError(recipient, "Loading offer notification recipient");
+                db.rollback();
+                return false;
+            }
+            while (recipient.next())
+                addNotification(recipient.value(0).toString(), "Offer extended",
+                    application.company + " extended an offer for " + application.role + " at " +
+                    drive->getPackageOffer() + ".", "offer");
+        }
+        if (!db.commit()) {
+            db.rollback();
+            return false;
+        }
+        logActivity("extend offers", QString("%1 offer(s)").arg(selected.size()));
+        emit changed();
+        return true;
     }
 
     bool saveInterviewScorecard(const QString &student, const QString &company,
@@ -1488,50 +2184,163 @@ public:
             if (!account || account->extra.compare(a.company, Qt::CaseInsensitive) != 0) return false;
         } else if (!Permissions::isAdmin(roleName)) return false;
         if (hasApplied(a.student, a.company, a.role)) return false;
-        if (!insertApplication(a)) return false;
+        if (!db.transaction()) return false;
+        if (!insertApplication(a) || !db.commit()) {
+            db.rollback();
+            return false;
+        }
         logActivity("apply", a.student + " applied to " + a.company + " — " + a.role);
         emit changed();
         return true;
     }
 
+    bool transitionApplications(const QVector<Application> &selected, const QString &nextStatus) {
+        if (!Permissions::isRecruiter(actorRoleId()) || selected.isEmpty()) return false;
+        if (nextStatus != "Shortlisted" && nextStatus != "Interview" &&
+            nextStatus != "Rejected") return false;
+        QSet<QString> keys;
+        for (const Application &requested : selected) {
+            if (!recruiterOwnsApplication(requested.student, requested.company, requested.role) ||
+                keys.contains(requested.student + QLatin1Char('\x1f') + requested.role))
+                return false;
+            keys.insert(requested.student + QLatin1Char('\x1f') + requested.role);
+            QSqlQuery q(db);
+            q.prepare("SELECT status FROM applications WHERE student=? AND company=? AND role=?");
+            q.addBindValue(requested.student);
+            q.addBindValue(requested.company);
+            q.addBindValue(requested.role);
+            if (!q.exec() || !q.next()) return false;
+            const int currentStage = Application{ requested.student, requested.company,
+                                                   requested.role, q.value(0).toString() }.stage();
+            const bool valid = nextStatus == "Rejected"
+                ? currentStage >= 0 && currentStage < 3
+                : nextStatus == "Shortlisted" ? currentStage == 0
+                : currentStage == 1;
+            if (!valid) return false;
+        }
+        if (!db.transaction()) return false;
+        for (const Application &application : selected) {
+            QSqlQuery update(db);
+            update.prepare("UPDATE applications SET status=? WHERE student=? AND company=? AND role=?");
+            update.addBindValue(nextStatus);
+            update.addBindValue(application.student);
+            update.addBindValue(application.company);
+            update.addBindValue(application.role);
+            if (!update.exec() || update.numRowsAffected() == 0 ||
+                !recordApplicationHistory(application.student, application.company,
+                                          application.role, nextStatus, "Recruiter stage update.")) {
+                db.rollback();
+                return false;
+            }
+            QSqlQuery recipient(db);
+            recipient.prepare("SELECT email FROM students WHERE name=? COLLATE NOCASE");
+            recipient.addBindValue(application.student);
+            if (!recipient.exec()) {
+                reportQueryError(recipient, "Loading application notification recipient");
+                db.rollback();
+                return false;
+            }
+            if (recipient.next())
+                addNotification(recipient.value(0).toString(), "Application status updated",
+                                application.company + " updated your status to " + nextStatus + ".",
+                                "status_change");
+        }
+        if (!db.commit()) {
+            db.rollback();
+            return false;
+        }
+        logActivity("bulk application stage update",
+                    QString("%1 candidate(s) moved to %2").arg(selected.size()).arg(nextStatus));
+        emit changed();
+        return true;
+    }
+
+    bool transitionApplicationStatus(const QString &student, const QString &company,
+                                     const QString &role, const QString &nextStatus) {
+        return transitionApplications({ Application{ student, company, role, {} } }, nextStatus);
+    }
+
     bool updateApplicationStatus(const QString &student, const QString &company, const QString &role,
                                  const QString &status) {
-        if (!Permissions::canManageApplications(actorRoleId())) return false;
-        if (Permissions::isRecruiter(actorRoleId()) && !recruiterOwnsApplication(student, company, role))
-            return false;
-        static const QStringList allowed = { "Applied", "Shortlisted", "Interview", "Offer", "Rejected" };
+        const Permissions::Role actorRole = actorRoleId();
+        if (Permissions::isRecruiter(actorRole))
+            return transitionApplicationStatus(student, company, role, status);
+        if (!Permissions::isAdmin(actorRole)) return false;
+        static const QStringList allowed = {
+            "Applied", "Shortlisted", "Interview", "Offer", "Offer Extended", "Rejected"
+        };
         if (!allowed.contains(status)) return false;
-        QSqlQuery q(db);
-        q.prepare("UPDATE applications SET status=?,"
-                  "offer_decision=CASE WHEN ?='Offer' THEN offer_decision ELSE '' END "
-                  "WHERE student=? AND company=? AND role=?");
-        q.addBindValue(status);
-        q.addBindValue(status);
-        q.addBindValue(student);
-        q.addBindValue(company);
-        q.addBindValue(role);
-        if (!q.exec() || q.numRowsAffected() == 0) return false;
-        const QString detail = student + " — " + company + " (" + role + "): " + status;
-        logActivity("application status changed", detail);
+        QSqlQuery existing(db);
+        existing.prepare("SELECT status,offer_decision FROM applications "
+                         "WHERE student=? AND company=? AND role=?");
+        existing.addBindValue(student);
+        existing.addBindValue(company);
+        existing.addBindValue(role);
+        if (!existing.exec() || !existing.next()) return false;
+        const QString previous = existing.value(0).toString();
+        if (previous.compare(status, Qt::CaseInsensitive) == 0 ||
+            !existing.value(1).toString().isEmpty()) return false;
+        existing.finish();
+        const QString normalizedStatus = status == "Offer" ? QStringLiteral("Offer Extended") : status;
+        const auto drive = findDrive(company, role);
+        const QString ctc = normalizedStatus == "Offer Extended" && drive
+            ? drive->getPackageOffer() : QString();
+        if (!db.transaction()) return false;
+        QSqlQuery update(db);
+        update.prepare("UPDATE applications SET status=?,offer_ctc=?,"
+                       "offer_decision=CASE WHEN ?='Offer Extended' THEN offer_decision ELSE '' END "
+                       "WHERE student=? AND company=? AND role=?");
+        update.addBindValue(normalizedStatus);
+        update.addBindValue(nonNullText(ctc));
+        update.addBindValue(normalizedStatus);
+        update.addBindValue(student);
+        update.addBindValue(company);
+        update.addBindValue(role);
+        if (!update.exec() || update.numRowsAffected() == 0 ||
+            !recordApplicationHistory(student, company, role, normalizedStatus,
+                                      ctc.isEmpty() ? QString() : "CTC: " + ctc)) {
+            db.rollback();
+            return false;
+        }
         QSqlQuery recipient(db);
         recipient.prepare("SELECT email FROM students WHERE name=? COLLATE NOCASE");
         recipient.addBindValue(student);
-        if (recipient.exec())
-            while (recipient.next())
-                addNotification(recipient.value(0).toString(), "Application status updated",
-                                company + " updated your status to " + status + ".", "status_change");
+        if (!recipient.exec()) {
+            reportQueryError(recipient, "Loading application notification recipient");
+            db.rollback();
+            return false;
+        }
+        QStringList recipients;
+        while (recipient.next()) recipients.append(recipient.value(0).toString());
+        for (const QString &email : recipients)
+            addNotification(email, "Application status updated",
+                            company + " updated your status to " + normalizedStatus + ".", "status_change");
+        if (!db.commit()) {
+            db.rollback();
+            return false;
+        }
+        logActivity("application status changed",
+                    student + " — " + company + " (" + role + "): " + normalizedStatus);
         emit changed();
         return true;
     }
 
     bool withdrawApplication(const QString &student, const QString &company, const QString &role) {
         if (!Permissions::isStudent(actorRoleId()) || !hasApplied(student, company, role)) return false;
+        if (!db.transaction()) return false;
+        if (!recordApplicationHistory(student, company, role, "Withdrawn", "Student withdrew the application.")) {
+            db.rollback();
+            return false;
+        }
         QSqlQuery q(db);
         q.prepare("DELETE FROM applications WHERE student=? AND company=? AND role=?");
         q.addBindValue(student);
         q.addBindValue(company);
         q.addBindValue(role);
-        if (!q.exec() || q.numRowsAffected() == 0) return false;
+        if (!q.exec() || q.numRowsAffected() == 0 || !db.commit()) {
+            db.rollback();
+            return false;
+        }
         logActivity("withdraw application", student + " withdrew from " + company + " — " + role);
         emit changed();
         return true;
@@ -1541,7 +2350,8 @@ public:
         QVector<Event> out;
         QSqlQuery q(db);
         const Permissions::Role role = actorRoleId();
-        QString sql = "SELECT event_date,event_time,title,type,detail,company,state FROM events";
+        QString sql = "SELECT id,event_date,event_time,title,type,detail,company,state,candidate_email,"
+                      "role,interview_stage,mode,panel,duration_minutes FROM events";
         if (Permissions::isStudent(role)) {
             sql += " WHERE title NOT LIKE 'Interview:%' OR title LIKE "
                    "'Interview: '||(SELECT name FROM students WHERE email=?)";
@@ -1573,10 +2383,24 @@ public:
             reportQueryError(q, "Loading calendar events");
             return out;
         }
-        while (q.next())
-            out.append({ QDate::fromString(q.value(0).toString(), "yyyy-MM-dd"), q.value(1).toString(),
-                         q.value(2).toString(), q.value(3).toString(), q.value(4).toString(),
-                         q.value(5).toString(), q.value(6).toString() });
+        while (q.next()) {
+            Event event;
+            event.id = q.value(0).toLongLong();
+            event.date = QDate::fromString(q.value(1).toString(), "yyyy-MM-dd");
+            event.time = q.value(2).toString();
+            event.title = q.value(3).toString();
+            event.type = q.value(4).toString();
+            event.detail = q.value(5).toString();
+            event.company = q.value(6).toString();
+            event.state = q.value(7).toString();
+            event.candidateEmail = q.value(8).toString();
+            event.role = q.value(9).toString();
+            event.interviewStage = q.value(10).toString();
+            event.mode = q.value(11).toString();
+            event.panel = q.value(12).toString();
+            event.durationMinutes = q.value(13).toInt();
+            out.append(event);
+        }
         return out;
     }
 
@@ -1588,8 +2412,10 @@ public:
             if (!account || account->extra.compare(e.company, Qt::CaseInsensitive) != 0) return false;
         }
         if (!interviewConflictReason(e).isEmpty()) return false;
+        if (!db.transaction()) return false;
         QSqlQuery q(db);
-        q.prepare("INSERT INTO events(event_date,event_time,title,type,detail,company,state) VALUES(?,?,?,?,?,?,?)");
+        q.prepare("INSERT INTO events(event_date,event_time,title,type,detail,company,state,candidate_email,"
+                  "role,interview_stage,mode,panel,duration_minutes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)");
         q.addBindValue(e.date.toString("yyyy-MM-dd"));
         q.addBindValue(e.time);
         q.addBindValue(e.title);
@@ -1597,21 +2423,137 @@ public:
         q.addBindValue(e.detail);
         q.addBindValue(e.company);
         q.addBindValue(e.state);
-        if (!q.exec()) return reportQueryError(q, "Adding calendar event");
-        logActivity("schedule event", e.title + " on " + e.date.toString(Qt::ISODate));
-        if (e.type.compare("Interview", Qt::CaseInsensitive) == 0) {
-            QSqlQuery recipients(db);
-            recipients.prepare("SELECT DISTINCT s.email FROM students s JOIN applications a ON a.student=s.name "
-                               "WHERE a.company=?");
-            recipients.addBindValue(e.company);
-            if (recipients.exec())
-                while (recipients.next())
-                    addNotification(recipients.value(0).toString(), "Interview scheduled",
-                                    e.title + " is scheduled for " + e.date.toString("dd MMM yyyy") + " at " + e.time + ".",
-                                    "interview");
+        q.addBindValue(nonNullText(e.candidateEmail));
+        q.addBindValue(nonNullText(e.role));
+        q.addBindValue(nonNullText(e.interviewStage));
+        q.addBindValue(nonNullText(e.mode));
+        q.addBindValue(nonNullText(e.panel));
+        q.addBindValue(e.durationMinutes);
+        if (!q.exec()) {
+            reportQueryError(q, "Adding calendar event");
+            db.rollback();
+            return false;
         }
+        if (!e.candidateEmail.isEmpty()) {
+            const auto student = findStudent(e.candidateEmail);
+            if (!student) {
+                db.rollback();
+                return false;
+            }
+            QSqlQuery current(db);
+            current.prepare("SELECT status FROM applications WHERE student=? AND company=? AND role=?");
+            current.addBindValue(student->getName());
+            current.addBindValue(e.company);
+            current.addBindValue(e.role);
+            if (!current.exec() || !current.next()) {
+                reportQueryError(current, "Confirming candidate application");
+                db.rollback();
+                return false;
+            }
+            const Application currentApplication{ student->getName(), e.company, e.role,
+                                                   current.value(0).toString() };
+            current.finish();
+            if (currentApplication.stage() == 1) {
+                QSqlQuery advance(db);
+                advance.prepare("UPDATE applications SET status='Interview' "
+                                "WHERE student=? AND company=? AND role=?");
+                advance.addBindValue(student->getName());
+                advance.addBindValue(e.company);
+                advance.addBindValue(e.role);
+                if (!advance.exec() || advance.numRowsAffected() == 0 ||
+                    !recordApplicationHistory(student->getName(), e.company, e.role,
+                                              "Interview", "Interview scheduled: " +
+                                              e.interviewStage + ".")) {
+                    db.rollback();
+                    return false;
+                }
+            } else if (!recordApplicationHistory(student->getName(), e.company, e.role,
+                    currentApplication.status, "Interview scheduled: " + e.interviewStage + ".")) {
+                db.rollback();
+                return false;
+            }
+            addNotification(e.candidateEmail, "Interview scheduled",
+                e.role + " · " + e.interviewStage + " on " +
+                e.date.toString("dd MMM yyyy") + " at " + e.time + " (" + e.mode + ").",
+                "interview");
+        }
+        if (!db.commit()) {
+            db.rollback();
+            return false;
+        }
+        logActivity("schedule event", e.title + " on " + e.date.toString(Qt::ISODate));
         emit changed();
         return true;
+    }
+
+    bool updateInterviewEventState(qint64 eventId, const QString &state) {
+       if (!Permissions::isRecruiter(actorRoleId()) ||
+           (state != "Confirmed" && state != "Completed" && state != "Cancelled"))
+           return false;
+       QSqlQuery event(db);
+       event.prepare("SELECT candidate_email,company,role,interview_stage,state FROM events "
+                     "WHERE id=? AND lower(type)='interview'");
+       event.addBindValue(eventId);
+       if (!event.exec() || !event.next()) return false;
+       const QString candidateEmail = event.value(0).toString();
+       const QString company = event.value(1).toString();
+       const QString role = event.value(2).toString();
+       const QString stage = event.value(3).toString();
+       const QString previousState = event.value(4).toString();
+       event.finish();
+       if (candidateEmail.isEmpty() || !recruiterInterviewRequirements(candidateEmail, company, role).isEmpty())
+           return false;
+       if (previousState.compare(state, Qt::CaseInsensitive) == 0 ||
+           previousState.compare("Completed", Qt::CaseInsensitive) == 0 ||
+           previousState.compare("Cancelled", Qt::CaseInsensitive) == 0) return false;
+       const auto student = findStudent(candidateEmail);
+       if (!student) return false;
+       if (!db.transaction()) return false;
+       QSqlQuery update(db);
+       update.prepare("UPDATE events SET state=? WHERE id=? AND candidate_email=?");
+       update.addBindValue(state);
+       update.addBindValue(eventId);
+       update.addBindValue(candidateEmail);
+       if (!update.exec() || update.numRowsAffected() == 0) {
+           db.rollback();
+           return false;
+       }
+       const bool finalRound = stage.contains("HR", Qt::CaseInsensitive) ||
+                               stage.contains("final", Qt::CaseInsensitive);
+       if (state == "Completed" && finalRound) {
+           QSqlQuery application(db);
+           application.prepare("UPDATE applications SET status='Interview Completed' "
+                               "WHERE student=? AND company=? AND role=? "
+                               "AND (status='Interview' OR status LIKE '%Interview%' "
+                               "OR status LIKE '%Technical%')");
+           application.addBindValue(student->getName());
+           application.addBindValue(company);
+           application.addBindValue(role);
+           if (!application.exec()) {
+               reportQueryError(application, "Completing candidate interview");
+               db.rollback();
+               return false;
+           }
+           if (application.numRowsAffected() > 0 &&
+               !recordApplicationHistory(student->getName(), company, role,
+                   "Interview Completed", "Completed " + stage + " interview."))
+           {
+               db.rollback();
+               return false;
+           }
+       } else if (state == "Completed" &&
+                  !recordApplicationHistory(student->getName(), company, role,
+                      "Interview", "Completed " + stage + " interview.")) {
+           db.rollback();
+           return false;
+       }
+       if (!db.commit()) {
+           db.rollback();
+           return false;
+       }
+       logActivity("update interview", candidateEmail + " — " + role + ": " + state);
+       emit changed();
+       return true;
     }
 
     std::optional<Account> findAccount(const QString &email) const {
@@ -1664,7 +2606,8 @@ public:
         q.addBindValue(QString::fromLatin1(pbkdf2(password.toUtf8(), QByteArray::fromHex(salt.toLatin1()))));
         q.addBindValue(role);
         q.addBindValue(name.trimmed());
-        q.addBindValue(extra.trimmed());
+        q.addBindValue(Permissions::isCoordinator(Permissions::fromName(role))
+            ? normalizeBranchName(extra) : extra.trimmed());
         if (!q.exec()) {
             reportQueryError(q, "Registering account");
             return lastErrorText;
@@ -1874,7 +2817,7 @@ public:
     bool resetDemoData() {
         if (!isAdminActor()) return false;
         if (!db.transaction()) return false;
-        const QStringList tables = { "notifications", "activity_log", "interview_slots",
+        const QStringList tables = { "notifications", "activity_log", "interview_prep", "interview_slots",
             "feedback", "documents", "announcements", "company_contacts", "events",
             "applications", "drives", "students", "accounts" };
         for (const QString &table : tables)

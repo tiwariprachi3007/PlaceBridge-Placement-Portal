@@ -4,96 +4,26 @@
 #include "theme.h"
 #include "context.h"
 #include "dialogs.h"
-#include "placement_officer.h"
-#include <QMap>
-#include <QSet>
+#include <QFileDialog>
 #include <QMenu>
 #include <QPdfWriter>
+#include <QPrintPreviewDialog>
+#include <QPrinter>
 #include <QTextDocument>
+#include <QtCore/private/qzipwriter_p.h>
+#include <algorithm>
 
-// Custom glowing vertical bar chart for "Placed Students by Branch".
-class DashboardBranchChart : public QWidget {
-    QVector<QPair<QString, int>> data;
-
-public:
-    explicit DashboardBranchChart(const QVector<QPair<QString, int>> &d, QWidget *parent = nullptr)
-        : QWidget(parent), data(d) {
-        setMinimumHeight(210);
-        setAccessibleName("Placed students by branch");
-    }
-
-protected:
-    void paintEvent(QPaintEvent *) override {
-        if (data.isEmpty()) return;
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing);
-
-        int maxV = 1;
-        for (const auto &d : data) maxV = qMax(maxV, d.second);
-        const QRect r = rect().adjusted(8, 28, -8, -32);
-        const int n = data.size();
-        const int gap = qMax(10, qMin(22, r.width() / qMax(1, n * 3)));
-        const int bw = qMax(14, qMin(46, (r.width() - gap * (n - 1)) / qMax(1, n)));
-        const int totalW = n * bw + (n - 1) * gap;
-        const int startX = r.left() + qMax(0, (r.width() - totalW) / 2);
-
-        p.setPen(QPen(QColor(255, 255, 255, 24), 1, Qt::DotLine));
-        for (int step = 1; step <= 2; ++step) {
-            const int y = r.bottom() - r.height() * step / 2;
-            p.drawLine(r.left(), y, r.right(), y);
-        }
-        p.setPen(QPen(QColor(255, 255, 255, 36), 1));
-        p.drawLine(r.left(), r.bottom(), r.right(), r.bottom());
-
-        QFont f(Theme::sans());
-        f.setPixelSize(11);
-        for (int i = 0; i < n; ++i) {
-            const int v = data[i].second;
-            const int h = v > 0 ? qMax(8, int(double(v) / maxV * r.height())) : 2;
-            const int x = startX + i * (bw + gap);
-            const QRect b(x, r.bottom() - h, bw, h);
-            const bool peak = (v == maxV && v > 0);
-
-            if (v > 0) {
-                QLinearGradient grad(b.topLeft(), b.bottomLeft());
-                grad.setColorAt(0.0, peak ? QColor("#2DD4BF") : QColor("#10B981"));
-                grad.setColorAt(1.0, QColor(16, 185, 129, 75));
-                p.setPen(Qt::NoPen);
-                p.setBrush(grad);
-                p.drawRoundedRect(b, 6, 6);
-            } else {
-                p.setPen(Qt::NoPen);
-                p.setBrush(QColor(255, 255, 255, 30));
-                p.drawRoundedRect(b, 1, 1);
-            }
-
-            f.setBold(true);
-            p.setFont(f);
-            p.setPen(peak ? QColor("#F8FAFC") : QColor("#CBD5E1"));
-            const QString topLabel = peak
-                ? QString("%1: %2 ★").arg(data[i].first.left(6)).arg(v)
-                : QString::number(v);
-            p.drawText(QRect(x - 16, b.top() - 22, bw + 32, 18), Qt::AlignCenter, topLabel);
-
-            f.setBold(false);
-            p.setFont(f);
-            p.setPen(QColor("#94A3B8"));
-            p.drawText(QRect(x - 14, r.bottom() + 8, bw + 28, 20), Qt::AlignCenter,
-                       data[i].first.left(9));
-        }
-    }
-};
-
-// Horizontal rounded flow bar for "Recruitment Pipeline Flow".
 class PipelineFlowBar : public QWidget {
     int value;
     int total;
-    QColor startCol;
-    QColor endCol;
+    QColor startColor;
+    QColor endColor;
 
 public:
-    PipelineFlowBar(int v, int t, const QColor &c1, const QColor &c2, QWidget *parent = nullptr)
-        : QWidget(parent), value(v), total(qMax(1, t)), startCol(c1), endCol(c2) {
+    PipelineFlowBar(int current, int maximum, const QColor &start, const QColor &end,
+                    QWidget *parent = nullptr)
+        : QWidget(parent), value(current), total(qMax(1, maximum)),
+          startColor(start), endColor(end) {
         setFixedHeight(16);
         setMinimumWidth(0);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
@@ -101,34 +31,43 @@ public:
 
 protected:
     void paintEvent(QPaintEvent *) override {
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing);
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
         const QRectF track(0, 2, qMax(10.0, width() - 34.0), 12);
-        p.setPen(Qt::NoPen);
-        p.setBrush(QColor(255, 255, 255, 18));
-        p.drawRoundedRect(track, 6, 6);
-
-        const qreal ratio = qBound(0.0, double(value) / total, 1.0);
-        const qreal fillW = value > 0 ? qMax(14.0, track.width() * ratio) : 0.0;
-        if (fillW > 0) {
-            const QRectF fill(track.left(), track.top(), fillW, track.height());
-            QLinearGradient grad(fill.topLeft(), fill.topRight());
-            grad.setColorAt(0.0, startCol);
-            grad.setColorAt(1.0, endCol);
-            p.setBrush(grad);
-            p.drawRoundedRect(fill, 6, 6);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(QColor(255, 255, 255, 18));
+        painter.drawRoundedRect(track, 6, 6);
+        const qreal fraction = qBound(0.0, double(value) / total, 1.0);
+        if (value > 0) {
+            const QRectF fill(track.left(), track.top(),
+                              qMax(14.0, track.width() * fraction), track.height());
+            QLinearGradient gradient(fill.topLeft(), fill.topRight());
+            gradient.setColorAt(0.0, startColor);
+            gradient.setColorAt(1.0, endColor);
+            painter.setBrush(gradient);
+            painter.drawRoundedRect(fill, 6, 6);
         }
-
-        p.setPen(QColor("#F8FAFC"));
-        p.setFont(QFont(Theme::sans(), 10, QFont::Bold));
-        p.drawText(QRectF(width() - 30.0, 0, 30.0, 16), Qt::AlignRight | Qt::AlignVCenter,
-                   QString::number(value));
+        painter.setPen(QColor("#F8FAFC"));
+        painter.setFont(QFont(Theme::sans(), 10, QFont::Bold));
+        painter.drawText(QRectF(width() - 30.0, 0, 30.0, 16),
+                         Qt::AlignRight | Qt::AlignVCenter, QString::number(value));
     }
 };
 
-// Admin / Placement Office home: live numbers & visual analytics matching the SaaS dark glass design.
 class DashboardPage : public Theme::Page {
+    struct Snapshot {
+        QVector<Student> students;
+        QVector<Company> drives;
+        QVector<Application> applications;
+    };
+
     Ctx ctx;
+    QComboBox *seasonFilter = nullptr;
+    QComboBox *branchFilter = nullptr;
+    QComboBox *tierFilter = nullptr;
+    QLabel *filterSummary = nullptr;
+    QWidget *dashboardBody = nullptr;
+    QVBoxLayout *dashboardLayout = nullptr;
 
 public:
     explicit DashboardPage(const Ctx &c) : ctx(c) {
@@ -139,331 +78,907 @@ public:
 
 private:
     static QFrame *glassCard(const char *objName = "placementGlassCard") {
-        auto *f = new QFrame;
-        f->setObjectName(QString::fromLatin1(objName));
-        f->setAttribute(Qt::WA_StyledBackground, true);
-        return f;
+        auto *frame = new QFrame;
+        frame->setObjectName(QString::fromLatin1(objName));
+        frame->setAttribute(Qt::WA_StyledBackground, true);
+        return frame;
     }
 
-    QWidget *statGlassCard(const QString &value, const QString &title, const QString &sub,
-                           const QString &badgeText, const QString &badgeTone) {
-        auto *c = glassCard("placementStatCard");
-        auto *v = Theme::vbox(c, 18, 6);
-        auto *top = new QHBoxLayout;
-        top->addWidget(Theme::label(value, "statValue"), 1);
-        top->addWidget(Theme::pill(badgeText, badgeTone), 0, Qt::AlignVCenter);
-        v->addLayout(top);
-        v->addWidget(Theme::label(title, "h3"));
-        v->addWidget(Theme::label(sub, "muted", nullptr, true));
-        return c;
+    static int academicYearStart(const QString &season) {
+        const QRegularExpressionMatch match = QRegularExpression(QStringLiteral("(20\\d{2})"))
+                                                  .match(season);
+        return match.hasMatch() ? match.captured(1).toInt() : 0;
     }
 
-    QWidget *rateGlassCard(int placedPct, int placed, int totalStudents) {
-        auto *c = glassCard("placementStatCard");
-        auto *row = new QHBoxLayout(c);
-        row->setContentsMargins(18, 16, 18, 16);
-        row->setSpacing(12);
-        auto *left = new QVBoxLayout;
-        left->setSpacing(4);
-        left->addWidget(Theme::label(QString("%1%").arg(placedPct), "statValue"));
-        left->addWidget(Theme::label("Overall Placement Rate", "h3"));
-        left->addWidget(Theme::label(QString("%1 of %2 students placed").arg(placed).arg(totalStudents),
-                                     "muted", nullptr, true));
-        row->addLayout(left, 1);
-        row->addWidget(new Theme::RingChart(placedPct, {}, "accent", 74), 0, Qt::AlignVCenter);
-        return c;
+    static bool isInAcademicYear(const QString &dateText, int startYear) {
+        if (startYear == 0) return true;
+        const QDate date = QDate::fromString(dateText.left(10), Qt::ISODate);
+        if (!date.isValid()) return false;
+        return (date.year() == startYear && date.month() >= 7) ||
+               (date.year() == startYear + 1 && date.month() <= 6);
+    }
+
+    static bool isAccepted(const Application &application) {
+        return application.offerDecision.compare("Accepted", Qt::CaseInsensitive) == 0 ||
+               application.status.compare("Offer Accepted", Qt::CaseInsensitive) == 0;
+    }
+
+    static bool isDeclined(const Application &application) {
+        return application.offerDecision.compare("Declined", Qt::CaseInsensitive) == 0 ||
+               application.status.compare("Offer Declined", Qt::CaseInsensitive) == 0;
+    }
+
+    static bool isOffer(const Application &application) {
+        return application.stage() >= 3 || isAccepted(application) || isDeclined(application);
+    }
+
+    static double packageValue(const QString &text) {
+        static const QRegularExpression number(QStringLiteral("(\\d+(?:\\.\\d+)?)"));
+        const QRegularExpressionMatch match = number.match(text);
+        return match.hasMatch() ? match.captured(1).toDouble() : 0.0;
+    }
+
+    static int packageTier(double value) {
+        if (value > 12.0) return 3;
+        if (value >= 8.0) return 2;
+        if (value >= 5.0) return 1;
+        return 0;
+    }
+
+    bool matchesTier(const Company &drive) const {
+        const int selected = tierFilter->currentData().toInt();
+        return selected < 0 || packageTier(drive.lpa()) == selected;
+    }
+
+    Snapshot snapshot() const {
+        Snapshot data;
+        const int year = academicYearStart(seasonFilter->currentText());
+        const QString branch = branchFilter->currentText();
+        const QVector<Student> allStudents = ctx.store->students();
+        const QVector<Company> allDrives = ctx.store->drives();
+        const QVector<Application> allApplications = ctx.store->applications();
+        QSet<QString> studentNames;
+
+        for (const Student &student : allStudents) {
+            if (year > 0 && student.getBatchYear() > 0 &&
+                student.getBatchYear() != year && student.getBatchYear() != year + 1)
+                continue;
+            if (branch != "All Branches" && normalizeBranchName(student.branch()) != branch)
+                continue;
+            data.students.append(student);
+            studentNames.insert(student.getName());
+        }
+
+        QSet<QString> driveKeys;
+        for (const Company &drive : allDrives) {
+            if (!isInAcademicYear(drive.getDriveDate(), year) || !matchesTier(drive))
+                continue;
+            if (branch != "All Branches" && !drive.allowsBranch(branch))
+                continue;
+            data.drives.append(drive);
+            driveKeys.insert(Application::driveKey(drive.getName(), drive.getJobRole()));
+        }
+        for (const Application &application : allApplications) {
+            if (studentNames.contains(application.student) && driveKeys.contains(application.driveKey()))
+                data.applications.append(application);
+        }
+        return data;
     }
 
     void build() {
-        DataStore *st = ctx.store;
-        const auto students = st->students();
-        const auto drives = st->drives();
-        const auto apps = st->applications();
-        const auto events = st->events();
-
-        int placed = 0, active = 0;
-        for (const Student &s : students) if (s.isPlaced()) ++placed;
-        QSet<QString> companies, branches;
-        double sum = 0, peak = 0;
-        QString peakCo;
-        QVector<double> packages;
-        for (const Company &d : drives) {
-            companies.insert(d.getName());
-            if (d.getDriveStatus() != "Completed") ++active;
-            sum += d.lpa();
-            packages << d.lpa();
-            if (d.lpa() > peak) { peak = d.lpa(); peakCo = d.getName(); }
-        }
-        for (const Student &s : students) branches.insert(s.branch());
-        const double avg = drives.isEmpty() ? 0.0 : sum / drives.size();
-        const int placedPct = students.isEmpty() ? 0 : qRound(100.0 * placed / students.size());
-
-        // ---- Header Row (Title left, Actions right matching screenshot)
-        auto *headRow = new QHBoxLayout;
-        headRow->setSpacing(12);
-        auto *headText = new QVBoxLayout;
-        headText->setSpacing(2);
-        auto *titleLbl = new QLabel("Placement Analytics");
-        titleLbl->setObjectName("headTitle");
-        auto *subLbl = new QLabel("Recruitment trends, compensation, and official placement metrics.");
-        subLbl->setObjectName("headSub");
-        headText->addWidget(titleLbl);
-        headText->addWidget(subLbl);
-        headRow->addLayout(headText, 1);
-
-        auto addDrive = [this]() {
-            DriveDialog dlg(QString(), this);
-            if (dlg.exec() == QDialog::Accepted) { ctx.store->addDrive(dlg.drive()); Theme::toast(this, "Drive scheduled"); }
-        };
-        auto *schedBtn = Theme::button("Schedule New Drive", "primary");
-        auto *addBtn = Theme::button("+ Add Company", "soft");
-        QObject::connect(schedBtn, &QPushButton::clicked, this, addDrive);
-        QObject::connect(addBtn, &QPushButton::clicked, this, addDrive);
-
-        auto *exportBtn = Theme::button("Export Reports ▾", "soft");
-        auto *exportMenu = new QMenu(exportBtn);
-        QAction *csvAct = exportMenu->addAction("Export CSV");
-        QAction *pdfAct = exportMenu->addAction("Export PDF Report");
-        exportMenu->addSeparator();
-        QAction *openReportsAct = exportMenu->addAction("Open Institutional Reporting Suite →");
-        QObject::connect(csvAct, &QAction::triggered, this, [this]() { exportQuickCsv(); });
-        QObject::connect(pdfAct, &QAction::triggered, this, [this, placed]() { exportQuickPdf(placed); });
-        QObject::connect(openReportsAct, &QAction::triggered, this, [this]() {
-            if (ctx.navigate) ctx.navigate("Reports");
+        auto *heading = new QHBoxLayout;
+        auto *title = new QVBoxLayout;
+        title->setSpacing(2);
+        title->addWidget(Theme::label("Placement Analytics", "headTitle"));
+        title->addWidget(Theme::label(
+            "Institutional reporting · recruitment outcomes, compensation and placement progress.",
+            "headSub", nullptr, true));
+        heading->addLayout(title, 1);
+        auto *schedule = Theme::button("Schedule New Drive", "primary");
+        connect(schedule, &QPushButton::clicked, this, [this]() {
+            DriveDialog dialog(QString(), this);
+            if (dialog.exec() == QDialog::Accepted) {
+                if (ctx.store->addDrive(dialog.drive())) Theme::toast(this, "Drive scheduled");
+                else QMessageBox::warning(this, "Drive not saved",
+                                          "The drive could not be saved. Check your permissions and details.");
+            }
         });
-        exportBtn->setMenu(exportMenu);
+        auto *exportButton = Theme::button("Export Data ▾", "soft");
+        auto *exportMenu = new QMenu(exportButton);
+        QAction *csv = exportMenu->addAction("Export CSV");
+        QAction *xlsx = exportMenu->addAction("Export XLSX");
+        QAction *pdf = exportMenu->addAction("Export PDF Report");
+        exportMenu->addSeparator();
+        QAction *print = exportMenu->addAction("Print Preview");
+        QAction *summary = exportMenu->addAction("Export Summary");
+        exportButton->setMenu(exportMenu);
+        connect(csv, &QAction::triggered, this, [this]() { exportCsv(); });
+        connect(xlsx, &QAction::triggered, this, [this]() { exportXlsx(); });
+        connect(pdf, &QAction::triggered, this, [this]() { exportPdf(); });
+        connect(print, &QAction::triggered, this, [this]() { printPreview(); });
+        connect(summary, &QAction::triggered, this, [this]() { exportSummary(); });
+        heading->addWidget(schedule);
+        heading->addWidget(exportButton);
+        lay->addLayout(heading);
 
-        headRow->addWidget(schedBtn);
-        headRow->addWidget(addBtn);
-        headRow->addWidget(exportBtn);
-        lay->addLayout(headRow);
+        auto *filters = new Theme::ResponsiveGrid(170, 10);
+        seasonFilter = new QComboBox;
+        seasonFilter->setObjectName("placementSeasonFilter");
+        seasonFilter->addItem("All Academic Years", 0);
+        seasonFilter->addItem("2025-26", 2025);
+        seasonFilter->addItem("2026-27", 2026);
+        branchFilter = new QComboBox;
+        branchFilter->setObjectName("placementBranchFilter");
+        branchFilter->addItem("All Branches");
+        QSet<QString> branches;
+        for (const Student &student : ctx.store->students())
+            branches.insert(normalizeBranchName(student.branch()));
+        QStringList branchNames = branches.values();
+        branchNames.sort(Qt::CaseInsensitive);
+        branchFilter->addItems(branchNames);
+        tierFilter = new QComboBox;
+        tierFilter->setObjectName("placementTierFilter");
+        tierFilter->addItem("All Drive Tiers", -1);
+        tierFilter->addItem("Dream", 2);
+        tierFilter->addItem("Super Dream", 3);
+        tierFilter->addItem("Standard", 1);
+        auto *reset = Theme::button("Reset Filters", "soft");
+        reset->setObjectName("placementResetFilters");
+        filterSummary = Theme::label("", "muted", nullptr, true);
+        filterSummary->setObjectName("placementFilterSummary");
+        filters->addWidget(seasonFilter);
+        filters->addWidget(branchFilter);
+        filters->addWidget(tierFilter);
+        filters->addWidget(reset);
+        filters->addWidget(filterSummary);
+        lay->addWidget(filters);
+        connect(seasonFilter, qOverload<int>(&QComboBox::currentIndexChanged),
+                this, [this]() { refreshDashboard(); });
+        connect(branchFilter, qOverload<int>(&QComboBox::currentIndexChanged),
+                this, [this]() { refreshDashboard(); });
+        connect(tierFilter, qOverload<int>(&QComboBox::currentIndexChanged),
+                this, [this]() { refreshDashboard(); });
+        connect(reset, &QPushButton::clicked, this, [this]() {
+            seasonFilter->setCurrentIndex(0);
+            branchFilter->setCurrentIndex(0);
+            tierFilter->setCurrentIndex(0);
+        });
 
-        // ---- Row 1: 4 Stat Cards
-        auto *stats = new Theme::ResponsiveGrid(220, 14);
-        stats->addWidget(statGlassCard(QString::number(students.size()), "Registered Candidates",
-                                       QString("Across %1 engineering branches").arg(branches.size()),
-                                       "↗ Trend", "success"));
-        stats->addWidget(rateGlassCard(placedPct, placed, students.size()));
-        stats->addWidget(statGlassCard(QString::number(companies.size()), "Partner Companies",
-                                       QString("%1 active campus drives scheduled").arg(active),
-                                       "↗ Trend", "success"));
-        stats->addWidget(statGlassCard(QString::number(avg, 'f', 1) + " LPA", "Average CTC Package",
-                                       peak > 0 ? QString("Peak: %1 (%2)").arg(Fmt::lpa(peak), peakCo) : QStringLiteral("No drives yet"),
-                                       peak > 0 ? "Peak " + Fmt::lpa(peak) : QStringLiteral("CTC"), "info"));
-        lay->addWidget(stats);
-
-        // ---- Row 2: Placed Students by Branch + Recruitment Pipeline Flow
-        auto *mid = new Theme::ResponsiveGrid(420, 16);
-        mid->addWidget(branchChartCard(students));
-        mid->addWidget(pipelineCard(apps));
-        lay->addWidget(mid);
-
-        // ---- Row 3: Compensation Brackets + Top Partners + Upcoming Drive Events
-        auto *bottom = new Theme::ResponsiveGrid(280, 16);
-        bottom->addWidget(bracketsCard(packages));
-        bottom->addWidget(topPartnersCard(drives, apps));
-        bottom->addWidget(upcomingCard(events));
-        lay->addWidget(bottom);
-
-        // ---- Row 4: Recent Candidate Submissions
-        lay->addWidget(recentTable(students, apps));
-        lay->addStretch();
+        dashboardBody = new QWidget;
+        dashboardLayout = new QVBoxLayout(dashboardBody);
+        dashboardLayout->setContentsMargins(0, 0, 0, 0);
+        dashboardLayout->setSpacing(16);
+        lay->addWidget(dashboardBody);
+        refreshDashboard();
+        connect(ctx.store, &DataStore::changed, this, [this]() {
+            const QString selectedBranch = branchFilter->currentText();
+            branchFilter->blockSignals(true);
+            branchFilter->clear();
+            branchFilter->addItem("All Branches");
+            QSet<QString> branches;
+            for (const Student &student : ctx.store->students())
+                branches.insert(normalizeBranchName(student.branch()));
+            QStringList branchNames = branches.values();
+            branchNames.sort(Qt::CaseInsensitive);
+            branchFilter->addItems(branchNames);
+            const int index = branchFilter->findText(selectedBranch);
+            branchFilter->setCurrentIndex(index >= 0 ? index : 0);
+            branchFilter->blockSignals(false);
+            refreshDashboard();
+        });
     }
 
-    QWidget *branchChartCard(const QVector<Student> &students) {
-        auto *c = glassCard();
-        auto *v = Theme::vbox(c, 20, 10);
-        v->addWidget(Theme::sectionHead("Placed Students by Branch", "Counted from the student records"));
-        QMap<QString, int> byBranch;
-        for (const Student &s : students) {
-            const QString b = s.branch().isEmpty() ? QStringLiteral("Other") : s.branch();
-            if (!byBranch.contains(b)) byBranch.insert(b, 0);
-            if (s.isPlaced()) byBranch[b]++;
+    void refreshDashboard() {
+        if (!dashboardLayout) return;
+        while (QLayoutItem *item = dashboardLayout->takeAt(0)) {
+            if (QWidget *widget = item->widget()) widget->deleteLater();
+            delete item;
         }
-        QVector<QPair<QString, int>> chartData;
-        for (auto it = byBranch.cbegin(); it != byBranch.cend(); ++it)
-            chartData.append({ it.key(), it.value() });
-        if (chartData.isEmpty()) v->addWidget(Theme::label("No students registered yet.", "muted"));
-        else v->addWidget(new DashboardBranchChart(chartData));
-        return c;
+        const Snapshot data = snapshot();
+        const int year = academicYearStart(seasonFilter->currentText());
+        const int activeFilters = (year > 0 ? 1 : 0) +
+            (branchFilter->currentIndex() > 0 ? 1 : 0) +
+            (tierFilter->currentData().toInt() >= 0 ? 1 : 0);
+        filterSummary->setText(QString("%1 active filter%2 · %3 students · %4 drives")
+                                   .arg(activeFilters).arg(activeFilters == 1 ? "" : "s")
+                                   .arg(data.students.size()).arg(data.drives.size()));
+
+        QHash<QString, Student> studentByName;
+        for (const Student &student : data.students) studentByName.insert(student.getName(), student);
+        QHash<QString, Company> driveByKey;
+        for (const Company &drive : data.drives)
+            driveByKey.insert(Application::driveKey(drive.getName(), drive.getJobRole()), drive);
+
+        QSet<QString> placedNames;
+        QSet<QString> shortlistedNames, interviewNames;
+        QVector<double> offerPackages;
+        int extended = 0, accepted = 0, declined = 0, pending = 0, backouts = 0;
+        QHash<QString, int> activeOfferCount;
+        QHash<QString, int> offersByCompany;
+        for (const Application &application : data.applications) {
+            if (application.stage() >= 1) shortlistedNames.insert(application.student);
+            if (application.stage() >= 2) interviewNames.insert(application.student);
+            if (isOffer(application)) {
+                ++extended;
+                ++offersByCompany[application.company];
+                const auto drive = driveByKey.constFind(application.driveKey());
+                const double amount = packageValue(application.offerCtc) > 0
+                    ? packageValue(application.offerCtc)
+                    : (drive == driveByKey.cend() ? 0.0 : drive->lpa());
+                if (amount > 0) offerPackages.append(amount);
+                if (isAccepted(application)) {
+                    ++accepted;
+                    placedNames.insert(application.student);
+                } else if (isDeclined(application)) {
+                    ++declined;
+                } else {
+                    ++pending;
+                    ++activeOfferCount[application.student];
+                }
+                if (application.status.contains("backout", Qt::CaseInsensitive))
+                    ++backouts;
+            }
+        }
+
+        QVector<Student> eligibleStudents;
+        QHash<QString, QString> eligibilityReasons;
+        QVector<Company> openDrives;
+        for (const Company &drive : data.drives) {
+            if (drive.isApproved() && drive.getDriveStatus() == "Open" &&
+                (!drive.applicationDeadlineDate().isValid() ||
+                 drive.applicationDeadlineDate() >= QDate::currentDate()))
+                openDrives.append(drive);
+        }
+        for (const Student &student : data.students) {
+            if (placedNames.contains(student.getName())) continue;
+            const QHash<QString, QString> reasons =
+                ctx.store->placementEligibilityForDrives(student.getEmail(), openDrives);
+            for (const Company &drive : openDrives) {
+                const QString reason =
+                    reasons.value(Application::driveKey(drive.getName(), drive.getJobRole()));
+                if (!eligibilityReasons.contains(student.getEmail()) && !reason.isEmpty())
+                    eligibilityReasons.insert(student.getEmail(), reason);
+                if (reason.isEmpty()) {
+                    eligibleStudents.append(student);
+                    break;
+                }
+            }
+        }
+
+        QVector<double> sortedPackages = offerPackages;
+        std::sort(sortedPackages.begin(), sortedPackages.end());
+        const double median = sortedPackages.isEmpty() ? 0.0 :
+            (sortedPackages.size() % 2
+                ? sortedPackages[sortedPackages.size() / 2]
+                : (sortedPackages[sortedPackages.size() / 2 - 1] +
+                   sortedPackages[sortedPackages.size() / 2]) / 2.0);
+        double average = 0.0, highest = 0.0;
+        for (double value : offerPackages) {
+            average += value;
+            highest = qMax(highest, value);
+        }
+        if (!offerPackages.isEmpty()) average /= offerPackages.size();
+        QMap<QString, int> eligibleByBranch;
+        for (const Student &student : eligibleStudents)
+            ++eligibleByBranch[normalizeBranchName(student.branch())];
+        QStringList branchSummary;
+        for (auto it = eligibleByBranch.cbegin(); it != eligibleByBranch.cend(); ++it)
+            branchSummary << QString("%1 %2").arg(PlacementStats::chartLabel(it.key())).arg(it.value());
+        if (branchSummary.size() > 3) branchSummary = branchSummary.mid(0, 3);
+
+        auto *kpis = new Theme::ResponsiveGrid(235, 14);
+        const int placementRate = data.students.isEmpty() ? 0 :
+            qRound(100.0 * placedNames.size() / data.students.size());
+        kpis->addWidget(rateCard(placementRate, placedNames.size(), data.students.size()));
+        kpis->addWidget(kpiCard(offerPackages.isEmpty() ? QStringLiteral("—") : Fmt::lpa(median),
+            "Median Compensation", offerPackages.isEmpty()
+                ? QStringLiteral("No offer compensation records")
+                : QString("Average %1 LPA · Highest %2 LPA")
+                    .arg(QString::number(average, 'f', 1), QString::number(highest, 'f', 1))));
+        kpis->addWidget(offersPerStudentCard(extended, data.students.size()));
+        kpis->addWidget(eligibleCard(eligibleStudents.size(), data.students.size(),
+                                     branchSummary.join(" · ")));
+        dashboardLayout->addWidget(kpis);
+
+        auto *analytics = new Theme::ResponsiveGrid(430, 16);
+        analytics->addWidget(branchCard(data.students, placedNames));
+        analytics->addWidget(compensationCard(data.drives));
+        dashboardLayout->addWidget(analytics);
+
+        auto *pipelineAndPartners = new Theme::ResponsiveGrid(430, 16);
+        pipelineAndPartners->addWidget(funnelCard(data, eligibleStudents, shortlistedNames,
+                                                   interviewNames, placedNames));
+        pipelineAndPartners->addWidget(partnersCard(data, offersByCompany));
+        dashboardLayout->addWidget(pipelineAndPartners);
+
+        auto *monitoring = new Theme::ResponsiveGrid(430, 16);
+        monitoring->addWidget(offerAnalyticsCard(data.applications, activeOfferCount,
+                                                 extended, accepted, declined, pending, backouts));
+        monitoring->addWidget(atRiskCard(data, eligibleStudents, placedNames, studentByName,
+                                          eligibilityReasons, openDrives.isEmpty()));
+        dashboardLayout->addWidget(monitoring);
+        dashboardLayout->addWidget(driveTimelineCard(data));
     }
 
-    QWidget *pipelineCard(const QVector<Application> &apps) {
-        auto *c = glassCard();
-        auto *v = Theme::vbox(c, 20, 14);
-        v->addWidget(Theme::sectionHead("Recruitment Pipeline Flow", QString()));
-        const int total = apps.size();
-        int sh = 0, iv = 0, of = 0;
-        for (const Application &a : apps) {
-            if (a.stage() >= 1) ++sh;
-            if (a.stage() >= 2) ++iv;
-            if (a.stage() >= 3) ++of;
-        }
-        auto addStage = [&](const QString &name, int count, const QColor &c1, const QColor &c2) {
-            auto *box = new QVBoxLayout;
-            box->setSpacing(5);
-            box->addWidget(Theme::label(name, "muted"));
-            box->addWidget(new PipelineFlowBar(count, total, c1, c2));
-            v->addLayout(box);
-        };
-        addStage("Applied", total, QColor("#0E7C66"), QColor("#2DD4BF"));
-        addStage("Test Shortlisted", sh, QColor("#D97706"), QColor("#FBBF24"));
-        addStage("In Interviews", iv, QColor("#0284C7"), QColor("#38BDF8"));
-        addStage("Offers Extended", of, QColor("#059669"), QColor("#34D399"));
-        v->addStretch();
-        return c;
-    }
-
-    QWidget *bracketsCard(const QVector<double> &packages) {
-        auto *c = glassCard();
-        auto *v = Theme::vbox(c, 20, 12);
-        v->addWidget(Theme::sectionHead("Compensation Package Brackets", QString()));
-        int b[4] = { 0, 0, 0, 0 };
-        for (double val : packages) ++b[val >= 12 ? 0 : (val >= 8 ? 1 : (val >= 5 ? 2 : 3))];
-        const QStringList labels = {
-            "Above 12.0 LPA (Super Dream)",
-            "8.0 to 12.0 LPA (Dream Tier)",
-            "5.0 to 8.0 LPA (Standard Tier)",
-            "Below 5.0 LPA"
-        };
-        for (int i = 0; i < 4; ++i) {
-            const int pct = packages.isEmpty() ? 0 : qRound(100.0 * b[i] / packages.size());
-            v->addWidget(Theme::metricRow(labels[i], QString("%1 drive(s)").arg(b[i]),
-                                          QString("%1%").arg(pct), pct, i < 2 ? "forest" : "amber"));
-        }
-        v->addStretch();
-        return c;
-    }
-
-    QWidget *topPartnersCard(const QVector<Company> &drives, const QVector<Application> &apps) {
-        auto *c = glassCard();
-        auto *v = Theme::vbox(c, 20, 12);
-        v->addWidget(Theme::sectionHead("Top Recruiting Partners by Offers", QString()));
-        QMap<QString, int> offersBy;
-        for (const Application &a : apps) if (a.stage() >= 3) offersBy[a.company]++;
-        QVector<QPair<int, QString>> top;
-        for (auto it = offersBy.cbegin(); it != offersBy.cend(); ++it) top.append({ it.value(), it.key() });
-        std::sort(top.begin(), top.end(), [](const auto &x, const auto &y) { return x.first > y.first; });
-
-        int rank = 0;
-        for (const auto &t : top) {
-            if (rank++ == 3) break;
-            QStringList roles;
-            for (const Company &d : drives)
-                if (d.getName() == t.second && !roles.contains(d.getJobRole())) roles << d.getJobRole();
-            auto *rowCard = new QFrame;
-            rowCard->setObjectName("placementSubRow");
-            rowCard->setAttribute(Qt::WA_StyledBackground, true);
-            auto *r = new QHBoxLayout(rowCard);
-            r->setContentsMargins(10, 9, 10, 9);
-            r->setSpacing(10);
-            r->addWidget(Theme::logo(Util::initialsOf(t.second), rank % 2 == 1, 34));
-            auto *nm = new QVBoxLayout;
-            nm->setSpacing(1);
-            nm->addWidget(Theme::label(t.second, "h3"));
-            nm->addWidget(Theme::label(roles.join(", "), "muted", nullptr, true));
-            r->addLayout(nm, 1);
-            r->addWidget(Theme::label(QString("%1 offer%2").arg(t.first).arg(t.first == 1 ? "" : "s"), "value"));
-            v->addWidget(rowCard);
-        }
-        if (top.isEmpty()) v->addWidget(Theme::label("No offers recorded yet.", "muted"));
-        v->addStretch();
-        return c;
-    }
-
-    QWidget *upcomingCard(const QVector<Event> &events) {
-        auto *c = glassCard();
-        auto *v = Theme::vbox(c, 20, 10);
-        auto *calLink = Theme::button("View Full Calendar →", "link");
-        QObject::connect(calLink, &QPushButton::clicked, this, [this]() { if (ctx.navigate) ctx.navigate("Calendar"); });
-        v->addWidget(Theme::sectionHead("Upcoming Drive Events", QString()));
-
-        int shown = 0;
-        for (const Event &e : events) {
-            if (e.date < QDate::currentDate()) continue;
-            const QString state = e.state.trimmed();
-            if (state.compare("Completed", Qt::CaseInsensitive) == 0 ||
-                state.compare("Cancelled", Qt::CaseInsensitive) == 0) continue;
-            if (shown++ == 3) break;
-            auto *rowCard = new QFrame;
-            rowCard->setObjectName("placementSubRow");
-            rowCard->setAttribute(Qt::WA_StyledBackground, true);
-            auto *t = new QVBoxLayout(rowCard);
-            t->setContentsMargins(12, 9, 12, 9);
-            t->setSpacing(2);
-            t->addWidget(Theme::label(e.date.toString("dd MMM") + (e.time.isEmpty() ? "" : ", " + e.time), "h3"));
-            t->addWidget(Theme::label(e.title, "muted", nullptr, true));
-            v->addWidget(rowCard);
-        }
-        if (shown == 0) v->addWidget(Theme::label("No upcoming events. Use Calendar to schedule one.", "muted", nullptr, true));
-        v->addStretch();
-        v->addWidget(calLink, 0, Qt::AlignRight);
-        return c;
-    }
-
-    QWidget *recentTable(const QVector<Student> &students, const QVector<Application> &apps) {
-        const int n = qMin(5, students.size());
-        auto *t = Theme::table({ "CANDIDATE NAME", "BRANCH", "CGPA", "TARGET COMPANY", "SELECTION STATUS", "ACTIONS" });
-        t->setRowCount(n);
-        for (int i = 0; i < n; ++i) {
-            const Student &s = students[students.size() - 1 - i];
-            QString target = "—";
-            for (const Application &a : apps) if (a.student == s.getName()) { target = a.company; break; }
-            Theme::setText(t, i, 0, s.getName(), true);
-            Theme::setText(t, i, 1, s.branch());
-            Theme::setText(t, i, 2, s.getCgpa());
-            Theme::setText(t, i, 3, target);
-            t->setCellWidget(i, 4, Theme::cell(Theme::statusPill(s.getStatus())));
-            auto *b = Theme::button("View Profile", "soft");
-            QObject::connect(b, &QPushButton::clicked, this, [this, s, apps]() {
-                StudentInfoDialog dlg(s, apps, this);
-                dlg.exec();
-            });
-            t->setCellWidget(i, 5, Theme::cell(b));
-        }
-        Theme::fitTable(t);
-        auto *all = Theme::button("Full Registry →", "link");
-        QObject::connect(all, &QPushButton::clicked, this, [this]() { if (ctx.navigate) ctx.navigate("Students"); });
-        auto *card = glassCard();
-        auto *cv = new QVBoxLayout(card);
-        cv->setContentsMargins(0, 0, 0, 4);
-        cv->setSpacing(0);
-        auto *hw = new QWidget;
-        auto *hl = new QVBoxLayout(hw);
-        hl->setContentsMargins(18, 16, 18, 10);
-        hl->addWidget(Theme::sectionHead("Recent Candidate Submissions",
-                                         "Most recently registered records from the data store.", all));
-        cv->addWidget(hw);
-        cv->addWidget(t);
+    QWidget *kpiCard(const QString &value, const QString &title, const QString &description) {
+        auto *card = glassCard("placementStatCard");
+        auto *layout = Theme::vbox(card, 18, 7);
+        layout->addWidget(Theme::label(value, "statValue"));
+        layout->addWidget(Theme::label(title, "h3"));
+        layout->addWidget(Theme::label(description, "muted", nullptr, true));
         return card;
     }
 
-    void exportQuickCsv() {
-        QString out = Theme::csvLine({ "Name", "E-mail", "Branch", "CGPA", "Status", "Applications", "Offers" });
-        const auto apps = ctx.store->applications();
-        for (const Student &s : ctx.store->students()) {
-            int n = 0, o = 0;
-            for (const Application &a : apps) if (a.student == s.getName()) { ++n; if (a.stage() >= 3) ++o; }
-            out += Theme::csvLine({ s.getName(), s.getEmail(), s.branch(), s.getCgpa(), s.getStatus(), QString::number(n), QString::number(o) });
-        }
-        Theme::saveTextFile(this, "Export placement data", "placement_data.csv", "CSV files (*.csv)", out);
+    QWidget *rateCard(int rate, int placed, int total) {
+        auto *card = glassCard("placementStatCard");
+        auto *row = new QHBoxLayout(card);
+        row->setContentsMargins(18, 16, 18, 16);
+        row->setSpacing(10);
+        auto *copy = new QVBoxLayout;
+        copy->setSpacing(4);
+        copy->addWidget(Theme::label(QString("%1%").arg(rate), "statValue"));
+        copy->addWidget(Theme::label("Overall Placement Rate", "h3"));
+        copy->addWidget(Theme::label(QString("%1 of %2 registered students placed")
+                                         .arg(placed).arg(total), "muted", nullptr, true));
+        row->addLayout(copy, 1);
+        row->addWidget(new Theme::RingChart(rate, {}, "accent", 72), 0, Qt::AlignVCenter);
+        return card;
     }
 
-    void exportQuickPdf(int placed) {
-        const QString path = QFileDialog::getSaveFileName(this, "Export PDF report", QDir::homePath() + "/placement_report.pdf", "PDF files (*.pdf)");
+    QWidget *offersPerStudentCard(int offers, int students) {
+        auto *card = glassCard("placementStatCard");
+        auto *layout = Theme::vbox(card, 18, 7);
+        layout->addWidget(Theme::label(QString::number(students == 0 ? 0.0 :
+            double(offers) / students, 'f', 2), "statValue"));
+        layout->addWidget(Theme::label("Offers Per Student", "h3"));
+        layout->addWidget(Theme::label(QString("%1 offers across %2 registered students")
+            .arg(offers).arg(students), "muted", nullptr, true));
+        layout->addWidget(new PipelineFlowBar(offers, qMax(1, students * 2),
+                                               QColor("#0E7C66"), QColor("#2DD4BF")));
+        return card;
+    }
+
+    QWidget *eligibleCard(int eligible, int students, const QString &branchSummary) {
+        auto *card = glassCard("placementStatCard");
+        auto *layout = Theme::vbox(card, 18, 7);
+        layout->addWidget(Theme::label(QString("%1 Students").arg(eligible), "statValue"));
+        layout->addWidget(Theme::label("Unplaced Eligible Students", "h3"));
+        const QString branches = branchSummary.isEmpty()
+            ? QStringLiteral("No qualifying branch records") : branchSummary;
+        layout->addWidget(Theme::label(QString("%1% remaining · %2")
+            .arg(students == 0 ? 0 : qRound(100.0 * eligible / students))
+            .arg(branches), "muted", nullptr, true));
+        layout->addWidget(new PipelineFlowBar(eligible, qMax(1, students),
+                                               QColor("#0E7C66"), QColor("#2DD4BF")));
+        return card;
+    }
+
+    QWidget *branchCard(const QVector<Student> &students, const QSet<QString> &placedNames) {
+        auto *card = glassCard();
+        auto *layout = Theme::vbox(card, 20, 10);
+        layout->addWidget(Theme::sectionHead("Placed Students by Branch",
+            "Aliases are grouped under normalized branch names."));
+        QMap<QString, QPair<int, int>> counts;
+        for (const Student &student : students) {
+            const QString branch = normalizeBranchName(student.branch());
+            ++counts[branch].first;
+            if (placedNames.contains(student.getName())) ++counts[branch].second;
+        }
+        int maximum = 1;
+        for (auto it = counts.cbegin(); it != counts.cend(); ++it)
+            maximum = qMax(maximum, it.value().second);
+        for (auto it = counts.cbegin(); it != counts.cend(); ++it) {
+            const int total = it.value().first;
+            const int placed = it.value().second;
+            const int percent = total == 0 ? 0 : qRound(100.0 * placed / total);
+            auto *row = new QHBoxLayout;
+            row->setSpacing(8);
+            auto *name = Theme::label(it.key(), "muted");
+            name->setMinimumWidth(112);
+            row->addWidget(name);
+            auto *bar = new PipelineFlowBar(placed, maximum, QColor("#0E7C66"), QColor("#2DD4BF"));
+            row->addWidget(bar, 1);
+            row->addWidget(Theme::label(QString("%1 · %2%").arg(placed).arg(percent), "value"));
+            layout->addLayout(row);
+        }
+        if (counts.isEmpty()) layout->addWidget(Theme::label("No registered students in this view.", "muted"));
+        return card;
+    }
+
+    QWidget *compensationCard(const QVector<Company> &drives) {
+        auto *card = glassCard();
+        auto *layout = Theme::vbox(card, 20, 12);
+        layout->addWidget(Theme::sectionHead("Compensation Package Brackets",
+                                             "Distribution from recorded drive CTC values."));
+        int counts[4] = { 0, 0, 0, 0 };
+        int pricedDrives = 0;
+        const QString labels[] = { "Below 5 LPA", "5–8 LPA · Standard Tier",
+                                   "8–12 LPA · Dream Tier", "Above 12 LPA · Super Dream" };
+        for (const Company &drive : drives) {
+            if (drive.lpa() <= 0) continue;
+            ++counts[packageTier(drive.lpa())];
+            ++pricedDrives;
+        }
+        for (int i = 3; i >= 0; --i) {
+            const int percent = pricedDrives == 0 ? 0 :
+                qRound(100.0 * counts[i] / pricedDrives);
+            layout->addWidget(Theme::metricRow(labels[i],
+                QString("%1 drive%2").arg(counts[i]).arg(counts[i] == 1 ? "" : "s"),
+                QString("%1%").arg(percent), percent, i >= 2 ? "forest" : "amber"));
+        }
+        if (pricedDrives == 0)
+            layout->addWidget(Theme::label("No priced drives match these filters.", "muted"));
+        return card;
+    }
+
+    void showRecords(const QString &title, const QStringList &records) {
+        QDialog dialog(this);
+        dialog.setWindowTitle(title);
+        dialog.setMinimumSize(520, 360);
+        auto *layout = new QVBoxLayout(&dialog);
+        layout->addWidget(Theme::label(title, "h2"));
+        auto *list = new QListWidget(&dialog);
+        list->addItems(records);
+        if (records.isEmpty()) list->addItem("No matching records.");
+        layout->addWidget(list, 1);
+        auto *close = Theme::button("Close", "soft");
+        connect(close, &QPushButton::clicked, &dialog, &QDialog::accept);
+        layout->addWidget(close, 0, Qt::AlignRight);
+        dialog.exec();
+    }
+
+    QWidget *funnelCard(const Snapshot &data, const QVector<Student> &eligible,
+                        const QSet<QString> &shortlisted, const QSet<QString> &interviewed,
+                        const QSet<QString> &placed) {
+        auto *card = glassCard();
+        auto *layout = Theme::vbox(card, 18, 11);
+        layout->addWidget(Theme::sectionHead("Placement Funnel",
+            "Unique candidates except applications submitted and offers extended."));
+        int offers = 0;
+        for (const Application &application : data.applications) {
+            if (isOffer(application)) ++offers;
+        }
+        QStringList registeredRecords, eligibleRecords, applicationRecords, shortlistedRecords,
+                    interviewRecords, offerRecords, acceptedRecords;
+        for (const Student &student : data.students) {
+            registeredRecords << QString("%1 · %2 · CGPA %3")
+                .arg(student.getName(), normalizeBranchName(student.branch()), student.getCgpa());
+            if (placed.contains(student.getName()))
+                acceptedRecords << QString("%1 · Offer accepted").arg(student.getName());
+        }
+        for (const Student &student : eligible)
+            eligibleRecords << QString("%1 · %2 · CGPA %3")
+                .arg(student.getName(), normalizeBranchName(student.branch()), student.getCgpa());
+        for (const Application &application : data.applications) {
+            const QString detail = QString("%1 · %2 · %3")
+                .arg(application.student, application.company, application.status);
+            applicationRecords << detail;
+            if (application.stage() >= 1) shortlistedRecords << detail;
+            if (application.stage() >= 2) interviewRecords << detail;
+            if (isOffer(application)) offerRecords << detail;
+        }
+        addFunnelRow(layout, "Registered Students", data.students.size(), data.students.size(),
+            registeredRecords, QColor("#0E7C66"), QColor("#2DD4BF"));
+        addFunnelRow(layout, "Eligible Candidates", eligible.size(), data.students.size(),
+            eligibleRecords, QColor("#0E7C66"), QColor("#2DD4BF"));
+        addFunnelRow(layout, "Applications Submitted", data.applications.size(),
+            qMax(data.students.size(), data.applications.size()), applicationRecords,
+            QColor("#0E7C66"), QColor("#2DD4BF"));
+        addFunnelRow(layout, "Shortlisted", shortlisted.size(), data.students.size(),
+            shortlistedRecords, QColor("#0E7C66"), QColor("#2DD4BF"));
+        addFunnelRow(layout, "Interviews", interviewed.size(), data.students.size(),
+            interviewRecords, QColor("#0E7C66"), QColor("#2DD4BF"));
+        addFunnelRow(layout, "Offers Extended", offers, qMax(1, data.applications.size()),
+            offerRecords, QColor("#0E7C66"), QColor("#2DD4BF"));
+        addFunnelRow(layout, "Offers Accepted", placed.size(), data.students.size(),
+            acceptedRecords, QColor("#10B981"), QColor("#2DD4BF"));
+        return card;
+    }
+
+    void addFunnelRow(QVBoxLayout *layout, const QString &label, int value, int total,
+                      const QStringList &records, const QColor &start, const QColor &end) {
+        auto *button = new QPushButton;
+        button->setObjectName("placementSubRow");
+        button->setCursor(Qt::PointingHandCursor);
+        button->setFlat(true);
+        auto *row = new QHBoxLayout(button);
+        row->setContentsMargins(9, 6, 9, 6);
+        row->setSpacing(10);
+        auto *name = Theme::label(label, "muted");
+        name->setMinimumWidth(145);
+        row->addWidget(name);
+        row->addWidget(new PipelineFlowBar(value, qMax(1, total), start, end), 1);
+        row->addWidget(Theme::label(QString::number(value), "value"));
+        connect(button, &QPushButton::clicked, this, [this, label, records]() {
+            showRecords(label, records);
+        });
+        layout->addWidget(button);
+    }
+
+    QWidget *partnersCard(const Snapshot &data, const QHash<QString, int> &offersByCompany) {
+        auto *card = glassCard();
+        auto *layout = Theme::vbox(card, 20, 10);
+        layout->addWidget(Theme::sectionHead("Top Recruiting Partners by Extended Offers",
+                                             "Only companies with recorded offers are shown."));
+        QVector<QPair<int, QString>> ranked;
+        for (auto it = offersByCompany.cbegin(); it != offersByCompany.cend(); ++it)
+            ranked.append({ it.value(), it.key() });
+        std::sort(ranked.begin(), ranked.end(), [](const auto &left, const auto &right) {
+            return left.first == right.first ? left.second < right.second : left.first > right.first;
+        });
+        for (int index = 0; index < qMin(5, ranked.size()); ++index) {
+            const QString company = ranked[index].second;
+            QStringList roles;
+            double peak = 0.0;
+            for (const Company &drive : data.drives) {
+                if (drive.getName().compare(company, Qt::CaseInsensitive) != 0) continue;
+                if (!roles.contains(drive.getJobRole())) roles.append(drive.getJobRole());
+                peak = qMax(peak, drive.lpa());
+            }
+            auto *row = new QPushButton;
+            row->setFlat(true);
+            row->setCursor(Qt::PointingHandCursor);
+            row->setObjectName("placementSubRow");
+            auto *line = new QHBoxLayout(row);
+            line->setContentsMargins(10, 8, 10, 8);
+            line->setSpacing(10);
+            line->addWidget(Theme::logo(Util::initialsOf(company), index % 2 == 0, 34));
+            auto *copy = new QVBoxLayout;
+            copy->setSpacing(1);
+            copy->addWidget(Theme::label(company, "h3"));
+            copy->addWidget(Theme::label(roles.join(", "), "muted", nullptr, true));
+            line->addLayout(copy, 1);
+            line->addWidget(Theme::label(QString("%1 offer%2").arg(ranked[index].first)
+                .arg(ranked[index].first == 1 ? "" : "s"), "value"));
+            line->addWidget(Theme::pill(peak > 12 ? "Super Dream" :
+                (peak >= 8 ? Fmt::lpa(peak) : "Recorded"), peak > 12 ? "success" : "info"));
+            connect(row, &QPushButton::clicked, this, [this, company, data]() {
+                QStringList details;
+                for (const Company &drive : data.drives) {
+                    if (drive.getName().compare(company, Qt::CaseInsensitive) != 0) continue;
+                    int count = 0;
+                    for (const Application &application : data.applications)
+                        if (application.company == company && application.role == drive.getJobRole() &&
+                            isOffer(application)) ++count;
+                    details << QString("%1 · %2 · %3 · %4 offer(s)")
+                        .arg(drive.getJobRole(), Fmt::lpa(drive.lpa()), drive.getDriveDate())
+                        .arg(count);
+                }
+                showRecords(company + " recruiting details", details);
+            });
+            layout->addWidget(row);
+        }
+        if (ranked.isEmpty()) layout->addWidget(Theme::label("No extended offers recorded for this view.", "muted"));
+        return card;
+    }
+
+    QWidget *offerAnalyticsCard(const QVector<Application> &applications,
+                                const QHash<QString, int> &activeOfferCount, int extended,
+                                int accepted, int declined, int pending, int backouts) {
+        auto *card = glassCard();
+        auto *layout = Theme::vbox(card, 20, 12);
+        layout->addWidget(Theme::sectionHead("Offer Acceptance Analytics",
+                                             "Offer histories are retained; declined offers are not removed."));
+        int multiple = 0;
+        for (auto it = activeOfferCount.cbegin(); it != activeOfferCount.cend(); ++it)
+            if (it.value() > 1) ++multiple;
+        const int total = qMax(1, extended);
+        layout->addWidget(Theme::metricRow("Offers Extended", QString::number(extended),
+                                           QString("%1%").arg(qRound(100.0 * extended / total)),
+                                           100, "forest"));
+        layout->addWidget(Theme::metricRow("Offers Accepted", QString::number(accepted),
+                                           QString("%1%").arg(qRound(100.0 * accepted / total)),
+                                           qRound(100.0 * accepted / total), "forest"));
+        layout->addWidget(Theme::metricRow("Offers Declined", QString::number(declined),
+                                           QString("%1%").arg(qRound(100.0 * declined / total)),
+                                           qRound(100.0 * declined / total), "amber"));
+        layout->addWidget(Theme::metricRow("Pending Responses", QString::number(pending),
+                                           QString("%1%").arg(qRound(100.0 * pending / total)),
+                                           qRound(100.0 * pending / total), "info"));
+        layout->addWidget(Theme::metricRow("Recorded Offer Backouts", QString::number(backouts),
+                                           "No offer history is deleted", 0, "amber"));
+        layout->addWidget(Theme::metricRow("Students with Multiple Active Offers",
+                                           QString::number(multiple), "Pending responses",
+                                           0, multiple ? "amber" : "forest"));
+        Q_UNUSED(applications);
+        return card;
+    }
+
+    QWidget *atRiskCard(const Snapshot &data, const QVector<Student> &eligible,
+                        const QSet<QString> &placed, const QHash<QString, Student> &studentByName,
+                        const QHash<QString, QString> &eligibilityReasons,
+                        bool noOpenDrives) {
+        auto *card = glassCard();
+        auto *layout = Theme::vbox(card, 20, 10);
+        layout->addWidget(Theme::sectionHead("Unplaced & At-Risk Students",
+            "Eligibility reasons use the approved drive criteria and current student records."));
+        QSet<QString> eligibleEmails;
+        for (const Student &student : eligible) eligibleEmails.insert(student.getEmail());
+        QSet<QString> applied, waitingResults;
+        for (const Application &application : data.applications)
+        {
+            applied.insert(application.student);
+            if (application.stage() >= 0 && !isOffer(application))
+                waitingResults.insert(application.student);
+        }
+        int shown = 0;
+        for (const Student &student : data.students) {
+            if (placed.contains(student.getName())) continue;
+            QString reason;
+            if (eligibleEmails.contains(student.getEmail())) {
+                if (!applied.contains(student.getName()))
+                    reason = "Eligible; has not applied";
+                else if (waitingResults.contains(student.getName()))
+                    reason = "Awaiting recruitment results";
+                else
+                    reason = "Application outcome recorded; eligible for other drives";
+            } else if (noOpenDrives) {
+                reason = "No current approved open drive in this view";
+            } else {
+                const QString candidateReason = eligibilityReasons.value(student.getEmail());
+                reason = candidateReason.isEmpty()
+                    ? QStringLiteral("Does not meet current drive criteria") : candidateReason;
+            }
+            auto *row = new QPushButton;
+            row->setFlat(true);
+            row->setCursor(Qt::PointingHandCursor);
+            row->setObjectName("placementSubRow");
+            auto *line = new QHBoxLayout(row);
+            line->setContentsMargins(9, 7, 9, 7);
+            line->setSpacing(8);
+            auto *copy = new QVBoxLayout;
+            copy->setSpacing(1);
+            copy->addWidget(Theme::label(student.getName(), "h3"));
+            copy->addWidget(Theme::label(
+                QString("%1 · CGPA %2 · %3")
+                    .arg(normalizeBranchName(student.branch()), student.getCgpa(), reason),
+                "muted", nullptr, true));
+            line->addLayout(copy, 1);
+            line->addWidget(Theme::pill("Unplaced", "amber"));
+            const auto selectedIt = studentByName.constFind(student.getName());
+            const Student selected = selectedIt == studentByName.cend() ? student : selectedIt.value();
+            connect(row, &QPushButton::clicked, this, [this, selected, data]() {
+                StudentInfoDialog dialog(selected, data.applications, this);
+                dialog.exec();
+            });
+            layout->addWidget(row);
+            if (++shown == 6) break;
+        }
+        if (!shown) layout->addWidget(Theme::label("No unplaced students match this view.", "muted"));
+        auto *all = Theme::button("View Student Registry →", "link");
+        connect(all, &QPushButton::clicked, this, [this]() {
+            if (ctx.navigate) ctx.navigate("Students");
+        });
+        layout->addWidget(all, 0, Qt::AlignRight);
+        return card;
+    }
+
+    QWidget *driveTimelineCard(const Snapshot &data) {
+        auto *card = glassCard();
+        auto *layout = Theme::vbox(card, 20, 10);
+        auto *calendar = Theme::button("Open Drives →", "link");
+        connect(calendar, &QPushButton::clicked, this, [this]() {
+            if (ctx.navigate) ctx.navigate("Drives");
+        });
+        layout->addWidget(Theme::sectionHead("Drive Timeline & Monitoring",
+            "Drive dates and pending candidate results are read from current records.", calendar));
+        QVector<Company> drives = data.drives;
+        std::stable_sort(drives.begin(), drives.end(), [](const Company &left, const Company &right) {
+            return left.getDriveDate() < right.getDriveDate();
+        });
+        for (int index = 0; index < qMin(8, drives.size()); ++index) {
+            const Company drive = drives[index];
+            const QDate date = QDate::fromString(drive.getDriveDate(), Qt::ISODate);
+            int total = 0, pending = 0, offers = 0;
+            for (const Application &application : data.applications) {
+                if (application.company != drive.getName() || application.role != drive.getJobRole()) continue;
+                ++total;
+                if (application.stage() >= 0 && !isOffer(application)) ++pending;
+                if (isOffer(application)) ++offers;
+            }
+            QString status;
+            QString tone;
+            if (drive.getDriveStatus().compare("Completed", Qt::CaseInsensitive) == 0) {
+                status = "Completed"; tone = "forest";
+            } else if (!date.isValid() || date > QDate::currentDate()) {
+                status = "Upcoming"; tone = "info";
+            } else if (date == QDate::currentDate()) {
+                status = "Ongoing"; tone = "success";
+            } else if (pending > 0 && date.daysTo(QDate::currentDate()) > 14) {
+                status = "Delayed"; tone = "amber";
+            } else if (pending > 0) {
+                status = "Results Pending"; tone = "amber";
+            } else {
+                status = "Completed"; tone = "forest";
+            }
+            const QString info = QString("%1 · %2 · %3 · %4 candidate%5 · %6 offer%7")
+                .arg(drive.getName(), drive.getJobRole(),
+                     date.isValid() ? date.toString("dd MMM yyyy") : QStringLiteral("Date not set"))
+                .arg(total).arg(total == 1 ? "" : "s").arg(offers).arg(offers == 1 ? "" : "s");
+            auto *row = new QPushButton;
+            row->setFlat(true);
+            row->setCursor(Qt::PointingHandCursor);
+            row->setObjectName("placementSubRow");
+            auto *line = new QHBoxLayout(row);
+            line->setContentsMargins(10, 8, 10, 8);
+            line->setSpacing(10);
+            line->addWidget(Theme::label(info, "muted", nullptr, true), 1);
+            line->addWidget(Theme::pill(status, tone));
+            connect(row, &QPushButton::clicked, this, [this, drive, data]() {
+                QStringList details{
+                    QString("Role: %1").arg(drive.getJobRole()),
+                    QString("CTC: %1").arg(Fmt::lpa(drive.lpa())),
+                    QString("Drive date: %1").arg(drive.getDriveDate()),
+                    QString("Status: %1").arg(drive.getDriveStatus()),
+                    QString("Eligibility: %1").arg(drive.getEligibility().isEmpty()
+                        ? "See configured CGPA, branch and backlog criteria" : drive.getEligibility())
+                };
+                for (const Application &application : data.applications)
+                    if (application.company == drive.getName() && application.role == drive.getJobRole())
+                        details << QString("%1 · %2").arg(application.student, application.status);
+                showRecords(drive.getName() + " · " + drive.getJobRole(), details);
+            });
+            layout->addWidget(row);
+        }
+        if (drives.isEmpty())
+            layout->addWidget(Theme::label("No drives match the selected academic year, branch and tier.", "muted"));
+        return card;
+    }
+
+    QVector<QStringList> exportTable(const Snapshot &data) const {
+        QVector<QStringList> table;
+        table.append({ "Student", "Email", "Branch", "CGPA", "Placement Status",
+                       "Company", "Role", "Application Status", "Offer Decision", "Offer CTC" });
+        QHash<QString, Student> students;
+        for (const Student &student : data.students) students.insert(student.getName(), student);
+        for (const Application &application : data.applications) {
+            const auto student = students.constFind(application.student);
+            const QString email = student == students.cend() ? QString() : student->getEmail();
+            const QString branch = student == students.cend()
+                ? QStringLiteral("Unassigned") : normalizeBranchName(student->branch());
+            const QString cgpa = student == students.cend() ? QString() : student->getCgpa();
+            const QString status = student == students.cend() ? QString() : student->getStatus();
+            table.append({ application.student, email, branch, cgpa, status,
+                application.company, application.role, application.status, application.offerDecision,
+                application.offerCtc });
+        }
+        return table;
+    }
+
+    QStringList exportRows(const Snapshot &data) const {
+        QStringList rows;
+        for (const QStringList &row : exportTable(data)) rows << Theme::csvLine(row);
+        return rows;
+    }
+
+    QString summaryText(const Snapshot &data) const {
+        int offers = 0;
+        QSet<QString> placed;
+        for (const Application &application : data.applications) {
+            if (isOffer(application)) ++offers;
+            if (isAccepted(application)) placed.insert(application.student);
+        }
+        return QString("PlaceBridge Placement Summary\nAcademic year: %1\nBranch: %2\nDrive tier: %3\n"
+                       "Registered students: %4\nUnique placed students: %5\nOffers extended: %6\n"
+                       "Applications: %7\nRecruitment drives: %8\n")
+            .arg(seasonFilter->currentText(), branchFilter->currentText(), tierFilter->currentText())
+            .arg(data.students.size()).arg(placed.size()).arg(offers)
+            .arg(data.applications.size()).arg(data.drives.size());
+    }
+
+    QString reportHtml(const Snapshot &data) const {
+        QString html = QStringLiteral("<h1>PlaceBridge Placement Summary</h1><p>%1</p>"
+            "<table border='1' cellspacing='0' cellpadding='5'><thead><tr>")
+            .arg(summaryText(data).toHtmlEscaped().replace('\n', QStringLiteral("<br>")));
+        const QVector<QStringList> rows = exportTable(data);
+        for (int row = 0; row < rows.size(); ++row) {
+            const QString closeTag = row == 0 ? QStringLiteral("</th>") : QStringLiteral("</td>");
+            for (const QString &value : rows[row])
+                html += (row == 0 ? QStringLiteral("<th>") : QStringLiteral("<td>")) +
+                        value.toHtmlEscaped() + closeTag;
+            html += QStringLiteral("</tr>");
+            if (row == 0) html += QStringLiteral("</thead><tbody>");
+        }
+        html += QStringLiteral("</tbody></table>");
+        return html;
+    }
+
+    void exportCsv() {
+        const Snapshot data = snapshot();
+        Theme::saveTextFile(this, "Export filtered placement data", "placement_data.csv",
+                            "CSV files (*.csv)", exportRows(data).join('\n') + '\n');
+    }
+
+    void exportXlsx() {
+        const QString path = QFileDialog::getSaveFileName(this, "Export filtered data as XLSX",
+            QDir::homePath() + "/placement_data.xlsx", "Excel workbook (*.xlsx)");
+        if (path.isEmpty()) return;
+        QString sheet = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+            "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>";
+        auto escape = [](QString value) {
+            value.replace('&', "&amp;"); value.replace('<', "&lt;");
+            value.replace('>', "&gt;"); value.replace('"', "&quot;");
+            return value;
+        };
+        const QVector<QStringList> rows = exportTable(snapshot());
+        for (int row = 0; row < rows.size(); ++row) {
+            const QStringList &values = rows[row];
+            sheet += QString("<row r=\"%1\">").arg(row + 1);
+            for (int col = 0; col < values.size(); ++col) {
+                QString column;
+                int number = col + 1;
+                while (number > 0) {
+                    column.prepend(QChar('A' + (number - 1) % 26));
+                    number = (number - 1) / 26;
+                }
+                sheet += QString("<c r=\"%1%2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">%3</t>"
+                                 "</is></c>").arg(column).arg(row + 1).arg(escape(values[col]));
+            }
+            sheet += "</row>";
+        }
+        sheet += "</sheetData></worksheet>";
+        QZipWriter zip(path);
+        zip.addFile("[Content_Types].xml", QByteArray(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+            "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"
+            "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>"
+            "<Default Extension=\"xml\" ContentType=\"application/xml\"/>"
+            "<Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>"
+            "<Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>"
+            "</Types>"));
+        zip.addFile("_rels/.rels", QByteArray(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+            "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+            "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/>"
+            "</Relationships>"));
+        zip.addFile("xl/workbook.xml", QByteArray(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+            "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" "
+            "xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">"
+            "<sheets><sheet name=\"Placement Data\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>"));
+        zip.addFile("xl/_rels/workbook.xml.rels", QByteArray(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+            "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+            "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/>"
+            "</Relationships>"));
+        zip.addFile("xl/worksheets/sheet1.xml", sheet.toUtf8());
+        zip.close();
+        if (zip.status() != QZipWriter::NoError) {
+            QMessageBox::critical(this, "Export failed", "The filtered workbook could not be written.");
+            return;
+        }
+        Theme::toast(this, "Filtered XLSX exported");
+    }
+
+    void exportPdf() {
+        const QString path = QFileDialog::getSaveFileName(this, "Export PDF report",
+            QDir::homePath() + "/placement_report.pdf", "PDF files (*.pdf)");
         if (path.isEmpty()) return;
         QPdfWriter pdf(path);
         pdf.setPageSize(QPageSize(QPageSize::A4));
         pdf.setPageMargins(QMarginsF(18, 18, 18, 18), QPageLayout::Millimeter);
-        QTextDocument doc;
-        doc.setDefaultFont(QFont("Courier New", 10));
-        QString text = QString("PlaceBridge · Campus Placement Office\nPlaced Students: %1 / %2\n\n")
-                           .arg(placed).arg(ctx.store->students().size());
-        for (const Student &s : ctx.store->students())
-            text += QString("%1  |  %2  |  CGPA %3  |  %4\n").arg(s.getName(), -20).arg(s.branch(), -24).arg(s.getCgpa(), -4).arg(s.getStatus());
-        doc.setPlainText(text);
-        doc.print(&pdf);
-        Theme::toast(this, "PDF report exported");
+        QTextDocument document;
+        document.setHtml(reportHtml(snapshot()));
+        document.print(&pdf);
+        Theme::toast(this, "Filtered PDF report exported");
+    }
+
+    void printPreview() {
+        QPrinter printer(QPrinter::HighResolution);
+        QPrintPreviewDialog preview(&printer, this);
+        connect(&preview, &QPrintPreviewDialog::paintRequested, this,
+            [this](QPrinter *target) {
+                QTextDocument document;
+                document.setHtml(reportHtml(snapshot()));
+                document.print(target);
+            });
+        preview.exec();
+    }
+
+    void exportSummary() {
+        const Snapshot data = snapshot();
+        Theme::saveTextFile(this, "Export placement summary", "placement_summary.txt",
+                            "Text files (*.txt)", summaryText(data));
     }
 };
 

@@ -10,12 +10,42 @@
 #include <QSaveFile>
 #include <QDesktopServices>
 #include <QUrl>
+#include <QBuffer>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QGroupBox>
+#include <QProgressBar>
+#include <QTabWidget>
+#include <QTableWidget>
+#include <QHeaderView>
+#include <QToolButton>
+#include <QDateTime>
+#include <QSignalBlocker>
+#include <QMouseEvent>
 #include <QHash>
 #include <QSet>
 #include <QScrollArea>
 #include <QScreen>
 #include <QGuiApplication>
 #include <algorithm>
+
+class StudentClickableFrame : public QFrame {
+    std::function<void()> activated;
+
+protected:
+    void mouseReleaseEvent(QMouseEvent *event) override {
+        QFrame::mouseReleaseEvent(event);
+        if (event->button() == Qt::LeftButton && rect().contains(event->pos()) && activated)
+            activated();
+    }
+
+public:
+    explicit StudentClickableFrame(std::function<void()> onActivated, QWidget *parent = nullptr)
+        : QFrame(parent), activated(std::move(onActivated)) {
+        setCursor(Qt::PointingHandCursor);
+        setToolTip("View application details");
+    }
+};
 
 // Student's own workspace: profile, checklist, applications, recommended drives & schedule.
 // `compact` stacks everything in one column (used by the Mobile View window).
@@ -57,17 +87,47 @@ private:
         return f;
     }
 
+    struct ProfileChecks {
+        bool hasBasics = false;
+        bool hasSkills = false;
+        bool hasResume = false;
+        bool hasPortfolio = false;
+        bool isVerified = false;
+        int completenessPct = 0;
+    };
+
+    ProfileChecks evaluateProfile(const Student &s, const QString &resume) const {
+        ProfileChecks p;
+        p.hasBasics = !s.getName().isEmpty() && !s.getCourse().isEmpty() &&
+                      !s.getRollNo().isEmpty() && s.cgpaValue() >= 0;
+        p.hasSkills = !s.skillList().isEmpty();
+        p.hasResume = QFileInfo::exists(resume);
+        for (const VaultDocument &document : ctx.store->studentDocuments(email))
+            p.hasResume |= document.category == "Resume";
+        p.hasPortfolio = !s.getProjects().trimmed().isEmpty() || !s.getLinks().trimmed().isEmpty();
+        p.isVerified = s.isVerified();
+        const int filled = (!s.getName().isEmpty()) + (!s.getCourse().isEmpty()) +
+                           (s.cgpaValue() >= 0) + (!s.getRollNo().isEmpty()) +
+                           p.hasSkills + (s.testValue() >= 0) + p.hasResume +
+                           (!s.getEmail().isEmpty());
+        p.completenessPct = qRound(100.0 * filled / 8);
+        return p;
+    }
+
     QWidget *kpiCard(const QString &value, const QString &title, const QString &sub,
                      const QString &badgeText, const QString &badgeTone) {
         auto *c = glassCard();
         c->setObjectName("studentStatCard");
+        c->setMinimumHeight(108);
         auto *v = Theme::vbox(c, 18, 6);
         auto *top = new QHBoxLayout;
+        top->setSpacing(8);
         top->addWidget(Theme::label(value, "statValue"), 1);
         top->addWidget(Theme::pill(badgeText, badgeTone), 0, Qt::AlignVCenter);
         v->addLayout(top);
         v->addWidget(Theme::label(title, "h3"));
         v->addWidget(Theme::label(sub, "muted", nullptr, true));
+        v->addStretch(1);
         return c;
     }
 
@@ -94,43 +154,78 @@ private:
                                    heroActions));
 
         if (!compact) {
-            const auto eligibility = ctx.store->eligibilityForVisibleDrives(email);
-            QSet<QString> appliedKeys;
+            QSet<QString> appliedCompanies;
             int myApps = 0, offers = 0;
             for (const Application &a : allApps) {
                 if (a.student != s.getName()) continue;
                 ++myApps;
-                appliedKeys.insert(a.driveKey());
+                appliedCompanies.insert(a.company);
                 if (a.stage() >= 3) ++offers;
             }
-            int eligibleCount = 0;
+
+            const QDate today = QDate::currentDate();
+            int deadlineCount = 0;
+            QDate nearestDeadline;
+            QString nearestDeadlineCompany;
             for (const Company &d : ctx.store->drives()) {
                 if (d.getDriveStatus() != "Open" || !d.isApproved()) continue;
-                const QString key = Application::driveKey(d.getName(), d.getJobRole());
-                if (!appliedKeys.contains(key) && eligibility.value(key).isEmpty()) ++eligibleCount;
+                const QDate dt = d.date();
+                if (!dt.isValid() || dt < today) continue;
+                ++deadlineCount;
+                if (!nearestDeadline.isValid() || dt < nearestDeadline) {
+                    nearestDeadline = dt;
+                    nearestDeadlineCompany = d.getName();
+                }
             }
-            const bool hasResume = !resumePath().isEmpty() || !ctx.store->studentDocuments(email).isEmpty();
-            int filled = (!s.getName().isEmpty()) + (!s.getCourse().isEmpty()) + (s.cgpaValue() >= 0) +
-                         (!s.getRollNo().isEmpty()) + (!s.skillList().isEmpty()) +
-                         (s.testValue() >= 0) + hasResume + (!s.getEmail().isEmpty());
-            const int pct = qRound(100.0 * filled / 8);
 
-            auto *stats = new Theme::ResponsiveGrid(210, 14);
-            stats->addWidget(kpiCard(QString::number(eligibleCount), "Eligible Open Drives",
-                                     "Matched to your CGPA & branch",
-                                     eligibleCount > 0 ? QStringLiteral("Open Now") : QStringLiteral("Updated"), "success"));
-            stats->addWidget(kpiCard(QString::number(myApps), "Active Applications",
-                                     offers > 0 ? QString("%1 offer(s) extended").arg(offers) : QStringLiteral("Across campus drives"),
-                                     offers > 0 ? QStringLiteral("Offer Ready") : QStringLiteral("In Pipeline"),
-                                     offers > 0 ? "success" : "info"));
-            const bool profileVerified = s.isVerified() || s.isPlaced();
-            stats->addWidget(kpiCard(QString("%1%").arg(pct), "Profile Readiness",
-                                     profileVerified ? QStringLiteral("Verified by placement office") : QStringLiteral("Verification pending"),
-                                     profileVerified ? QStringLiteral("Verified") : QStringLiteral("Pending"),
-                                     profileVerified ? "success" : "warning"));
-            stats->addWidget(kpiCard(s.cgpaValue() >= 0 ? s.getCgpa() : QStringLiteral("—"), "Cumulative CGPA",
-                                     s.testValue() >= 0 ? QString("Online test: %1 / 100").arg(s.testValue()) : QStringLiteral("Online test pending"),
-                                     s.getStatus(), Theme::toneFor(s.getStatus())));
+            std::optional<Event> nextInterview;
+            for (const Event &ev : ctx.store->events()) {
+                if (ev.date < today || ev.type.compare("Interview", Qt::CaseInsensitive) != 0) continue;
+                const bool forMe = ev.title.contains(s.getName(), Qt::CaseInsensitive) ||
+                                   appliedCompanies.contains(ev.company);
+                if (!forMe && nextInterview.has_value()) continue;
+                if (!nextInterview.has_value() || ev.date < nextInterview->date ||
+                    (forMe && !nextInterview->title.contains(s.getName(), Qt::CaseInsensitive))) {
+                    nextInterview = ev;
+                }
+            }
+
+            const int unreadCount = ctx.store->unreadNotificationCount(email);
+            const auto notifs = ctx.store->notifications(email);
+            const QString latestNotif = notifs.isEmpty()
+                ? QStringLiteral("No recent placement alerts")
+                : notifs.first().title;
+
+            auto *stats = new Theme::ResponsiveGrid(220, 14);
+            stats->addWidget(kpiCard(
+                QString::number(myApps),
+                "Active Applications",
+                offers > 0 ? QString("%1 offer(s) extended").arg(offers) : QStringLiteral("Across campus drives"),
+                offers > 0 ? QStringLiteral("Offer Ready") : QStringLiteral("In Pipeline"),
+                offers > 0 ? "success" : "info"));
+            stats->addWidget(kpiCard(
+                QString::number(deadlineCount),
+                "Upcoming Deadlines",
+                nearestDeadline.isValid()
+                    ? QString("Next: %1 · %2").arg(nearestDeadlineCompany, nearestDeadline.toString("dd MMM"))
+                    : QStringLiteral("No immediate drive cutoffs"),
+                deadlineCount > 0 ? QStringLiteral("Active") : QStringLiteral("Clear"),
+                deadlineCount > 0 ? "warning" : "neutral"));
+            stats->addWidget(kpiCard(
+                nextInterview ? nextInterview->date.toString("dd MMM") : QStringLiteral("None"),
+                "Next Interview",
+                nextInterview
+                    ? QString("%1 · %2").arg(nextInterview->time.isEmpty() ? QStringLiteral("TBD") : nextInterview->time,
+                                             nextInterview->company.isEmpty() ? nextInterview->title : nextInterview->company)
+                    : QStringLiteral("No interviews scheduled"),
+                nextInterview ? nextInterview->state : QStringLiteral("Pending"),
+                nextInterview ? Theme::toneFor(nextInterview->state) : "neutral"));
+            stats->addWidget(kpiCard(
+                QString::number(unreadCount),
+                "Placement Notifications",
+                latestNotif,
+                unreadCount > 0 ? QStringLiteral("Unread") : QStringLiteral("Caught Up"),
+                unreadCount > 0 ? "warning" : "success"));
             lay->addWidget(stats);
         }
 
@@ -175,13 +270,17 @@ private:
         auto *meta = Theme::label(s.getCourse() + (s.getRollNo().isEmpty() ? "" : "  ·  Roll No " + s.getRollNo()), "muted", nullptr, true);
         meta->setAlignment(Qt::AlignCenter);
         v->addWidget(meta);
-        const bool profileVerified = s.isVerified() || s.isPlaced();
-        v->addWidget(Theme::pill(profileVerified ? "Profile Verified" : "Verification Pending",
-                                 profileVerified ? "success" : "warning"), 0, Qt::AlignHCenter);
+        const QString resume = resumePath();
+        const QStringList skills = s.skillList();
+        const ProfileChecks checks = evaluateProfile(s, resume);
+
+        v->addWidget(Theme::pill(checks.isVerified ? "Profile Verified" : "Verification Pending",
+                                 checks.isVerified ? "success" : "warning"), 0, Qt::AlignHCenter);
         v->addWidget(Theme::divider());
 
         auto fact = [&](const QString &k, QWidget *val) {
             auto *row = new QHBoxLayout;
+            row->setSpacing(10);
             auto *key = Theme::label(k, "eyebrow", nullptr, true);
             key->setMinimumWidth(0);
             row->addWidget(key, 1);
@@ -197,30 +296,13 @@ private:
         fact("PLACEMENT STATUS", Theme::statusPill(s.getStatus()));
         fact("CAMPUS E-MAIL", Theme::label(s.getEmail(), "muted"));
 
-        const QString resume = resumePath();
-        const QStringList skills = s.skillList();
-        const bool hasBasics = !s.getName().isEmpty() && !s.getCourse().isEmpty() && !s.getRollNo().isEmpty() && s.cgpaValue() >= 0;
-        const bool hasSkills = !skills.isEmpty();
-        const bool hasResume = !resume.isEmpty() || !ctx.store->studentDocuments(email).isEmpty();
-        const bool hasPortfolio = !s.getProjects().trimmed().isEmpty() || !s.getLinks().trimmed().isEmpty();
-        const bool isVerified = s.isVerified() || s.isPlaced();
-
-        int filled = 0;
-        filled += !s.getName().isEmpty();
-        filled += !s.getCourse().isEmpty();
-        filled += s.cgpaValue() >= 0;
-        filled += !s.getRollNo().isEmpty();
-        filled += hasSkills;
-        filled += s.testValue() >= 0;
-        filled += hasResume;
-        filled += !s.getEmail().isEmpty();
-        const int pct = qRound(100.0 * filled / 8);
-
         v->addWidget(Theme::divider());
         v->addWidget(Theme::metricRow("Profile completeness",
-                                      resume.isEmpty() ? "Upload a resume & complete profile steps"
-                                                       : "Resume: " + QFileInfo(resume).fileName(),
-                                      QString("%1%").arg(pct), pct, "forest"));
+                                      !checks.hasResume ? "Upload a resume & complete profile steps"
+                                                        : QFileInfo(resume).fileName().isEmpty()
+                                                            ? "Resume uploaded to Documents"
+                                                            : "Resume: " + QFileInfo(resume).fileName(),
+                                      QString("%1%").arg(checks.completenessPct), checks.completenessPct, "forest"));
 
         // Profile-completeness checklist
         v->addWidget(Theme::label("COMPLETENESS CHECKLIST", "eyebrow"));
@@ -248,14 +330,18 @@ private:
                 auto *ok = Theme::label("Done", "muted");
                 ok->setStyleSheet("color:#5EEAD4; font-size:10px; font-weight:700;");
                 row->addWidget(ok);
+            } else {
+                auto *pendingLbl = Theme::label("Pending", "muted");
+                pendingLbl->setStyleSheet("color:#F59E0B; font-size:10px; font-weight:700;");
+                row->addWidget(pendingLbl);
             }
             v->addWidget(item);
         };
-        addCheckItem("Academic & Roll No details", hasBasics, "Edit", [this, s]() { editProfile(s); });
-        addCheckItem("Technical skills listed", hasSkills, "Add", [this, s]() { editProfile(s); });
-        addCheckItem("Resume uploaded", hasResume, "Upload", [this]() { uploadResume(); });
-        addCheckItem("Projects & portfolio links", hasPortfolio, "Add", [this, s]() { editProfile(s); });
-        addCheckItem("Placement office verification", isVerified, "", nullptr);
+        addCheckItem("Academic & Roll No details", checks.hasBasics, "Edit", [this, s]() { editProfile(s); });
+        addCheckItem("Technical skills listed", checks.hasSkills, "Add", [this, s]() { editProfile(s); });
+        addCheckItem("Resume uploaded", checks.hasResume, "Upload", [this]() { uploadResume(); });
+        addCheckItem("Projects & portfolio links", checks.hasPortfolio, "Add", [this, s]() { editProfile(s); });
+        addCheckItem("Placement office verification", checks.isVerified, "", nullptr);
 
         if (!skills.isEmpty()) {
             v->addWidget(Theme::label("VERIFIED SKILLS", "eyebrow"));
@@ -269,14 +355,18 @@ private:
         if (!compact) {
             v->addWidget(Theme::divider());
             v->addWidget(Theme::label("PROFILE & DOCUMENT ACTIONS", "eyebrow"));
-            auto *actionsGrid = new Theme::ResponsiveGrid(130, 8);
+            auto *actionsGrid = new Theme::ResponsiveGrid(140, 10);
             auto *uploadBtn = Theme::button("Upload Resume", "primary");
             auto *editBtn = Theme::button("Edit Profile", "soft");
             auto *vaultBtn = Theme::button("Document Vault", "soft");
             auto *studioBtn = Theme::button("Resume Studio →", "ghost");
+            for (QPushButton *btn : { uploadBtn, editBtn, vaultBtn, studioBtn })
+                btn->setMinimumHeight(38);
             QObject::connect(uploadBtn, &QPushButton::clicked, this, [this]() { uploadResume(); });
             QObject::connect(editBtn, &QPushButton::clicked, this, [this, s]() { editProfile(s); });
-            QObject::connect(vaultBtn, &QPushButton::clicked, this, [this]() { documentVault(); });
+            QObject::connect(vaultBtn, &QPushButton::clicked, this, [this]() {
+                if (ctx.navigate) ctx.navigate("Documents");
+            });
             QObject::connect(studioBtn, &QPushButton::clicked, this, [this]() {
                 if (ctx.navigate) ctx.navigate("Resume Studio");
             });
@@ -377,7 +467,10 @@ private:
                                : a.stage() == 1 ? "Shortlisted. Await your interview schedule."
                                                 : "Application is being processed.";
 
-            auto *itemCard = subCard();
+            auto *itemCard = new StudentClickableFrame(
+                [this, a, pkg]() { applicationDetails(a, pkg); });
+            itemCard->setObjectName("studentApplicationCard");
+            itemCard->setAttribute(Qt::WA_StyledBackground, true);
             auto *itemLayout = new QVBoxLayout(itemCard);
             itemLayout->setContentsMargins(14, 12, 14, 12);
             itemLayout->setSpacing(10);
@@ -418,19 +511,25 @@ private:
                 auto *bh = new QHBoxLayout(banner);
                 bh->setContentsMargins(12, 9, 12, 9);
                 bh->setSpacing(8);
-                auto *msg = Theme::label("🎉 Offer extended — respond & download offer letter", "value", nullptr, true);
+                auto *msg = Theme::label("Offer extended — respond and view offer details", "value", nullptr, true);
                 auto *accept = Theme::button("Accept Offer", "primary");
-                auto *decline = Theme::button("Decline", "danger");
+                auto *decline = Theme::button("Decline Offer", "danger");
                 QObject::connect(accept, &QPushButton::clicked, this, [this, a]() {
                     if (QMessageBox::question(this, "Accept offer",
                         QString("Accept the offer from %1? Other open applications will close.").arg(a.company))
                         == QMessageBox::Yes && ctx.store->acceptOffer(email, a.company, a.role)) {
-                        generateOfferLetter(a);
-                        Theme::toast(this, "Offer accepted");
+                        if (generateOfferLetter(a))
+                            Theme::toast(this, "Offer accepted. Your placement offer record is in Documents.");
+                        else
+                            QMessageBox::warning(this, "Offer accepted",
+                                "Your offer was accepted, but the offer document could not be saved.");
                     }
                 });
                 QObject::connect(decline, &QPushButton::clicked, this, [this, a]() {
-                    if (ctx.store->declineOffer(email, a.company, a.role))
+                    if (QMessageBox::question(this, "Decline offer",
+                            QString("Decline the offer from %1 for %2?").arg(a.company, a.role))
+                            == QMessageBox::Yes &&
+                        ctx.store->declineOffer(email, a.company, a.role))
                         Theme::toast(this, "Offer declined");
                 });
                 bh->addWidget(msg, 1);
@@ -484,6 +583,210 @@ private:
         }
         if (n == 0) v->addWidget(Theme::label("No applications yet. Apply to an open drive below.", "muted", nullptr, true));
         return c;
+    }
+
+    void applicationDetails(const Application &application, const QString &ctc) {
+        QDialog dialog(this);
+        dialog.setWindowTitle("Application details");
+        dialog.resize(640, 430);
+        auto *layout = new QVBoxLayout(&dialog);
+        layout->addWidget(Theme::sectionHead(application.company, application.role));
+
+        auto *details = new QFormLayout;
+        const QDateTime applied = QDateTime::fromString(application.appliedAt, Qt::ISODateWithMs);
+        const QDateTime appliedFallback = applied.isValid()
+            ? applied : QDateTime::fromString(application.appliedAt, Qt::ISODate);
+        details->addRow("Company", Theme::label(application.company, "value"));
+        details->addRow("Role", Theme::label(application.role, "value"));
+        details->addRow("Application date", Theme::label(
+            appliedFallback.isValid() ? appliedFallback.date().toString("dd MMM yyyy")
+                                      : QStringLiteral("Date not recorded"), "value"));
+        details->addRow("Status", Theme::statusPill(application.status));
+        details->addRow("CTC", Theme::label(ctc.isEmpty() ? QStringLiteral("Not listed") : ctc, "value"));
+        layout->addLayout(details);
+        layout->addWidget(Theme::label("Recruitment timeline", "h3"));
+
+        const QString status = application.status.toCaseFolded();
+        int current = 0;
+        if (status.contains("accepted") || status.contains("declined")) current = 5;
+        else if (status.contains("offer")) current = 4;
+        else if (status.contains("hr")) current = 3;
+        else if (status.contains("technical") || status.contains("interview")) current = 2;
+        else if (status.contains("aptitude") || status.contains("test") ||
+                 status.contains("shortlist")) current = 1;
+        const QStringList stages = { "Application\nSubmitted", "Aptitude", "Technical",
+                                     "HR", "Offer Extended", "Accepted / Declined" };
+        auto *timeline = new QHBoxLayout;
+        timeline->setSpacing(4);
+        for (int i = 0; i < stages.size(); ++i) {
+            const QString tone = i < current ? QStringLiteral("success")
+                                : i == current ? QStringLiteral("info")
+                                               : QStringLiteral("neutral");
+            auto *stage = Theme::pill(stages[i], tone);
+            stage->setMinimumWidth(76);
+            stage->setMinimumHeight(34);
+            stage->setToolTip(i < current ? "Completed" : i == current ? "Current stage" : "Upcoming");
+            timeline->addWidget(stage);
+            if (i + 1 < stages.size())
+                timeline->addWidget(Theme::label("→", "muted"));
+        }
+        layout->addLayout(timeline);
+
+        if (application.stage() == 3) {
+            auto *offer = subCard();
+            auto *offerLayout = Theme::vbox(offer, 14, 8);
+            offerLayout->addWidget(Theme::label("Offer details", "h3"));
+            offerLayout->addWidget(Theme::label(
+                QString("%1 · %2 · %3").arg(application.company, application.role,
+                    ctc.isEmpty() ? QStringLiteral("CTC not listed") : ctc), "value", nullptr, true));
+            const QString offerState = application.offerDecision.isEmpty()
+                ? QStringLiteral("Please review the offer and choose whether to accept or decline.")
+                : QString("Your response: %1").arg(application.offerDecision);
+            offerLayout->addWidget(Theme::label(offerState, "muted", nullptr, true));
+            layout->addWidget(offer);
+        }
+
+        auto *buttons = new QHBoxLayout;
+        if (application.stage() == 3 && application.offerDecision.isEmpty()) {
+            auto *accept = Theme::button("Accept Offer", "primary");
+            auto *decline = Theme::button("Decline Offer", "danger");
+            buttons->addWidget(accept);
+            buttons->addWidget(decline);
+            connect(accept, &QPushButton::clicked, &dialog, [this, &dialog, application]() {
+                if (QMessageBox::question(&dialog, "Accept offer",
+                        QString("Accept the offer from %1? Other open applications will close.")
+                            .arg(application.company)) != QMessageBox::Yes) return;
+                if (!ctx.store->acceptOffer(email, application.company, application.role)) {
+                    QMessageBox::warning(&dialog, "Offer not accepted",
+                                         "The offer could not be accepted. It may have already changed.");
+                    return;
+                }
+                if (!generateOfferLetter(application))
+                    QMessageBox::warning(&dialog, "Offer accepted",
+                        "Your offer was accepted, but the offer document could not be saved.");
+                else
+                    Theme::toast(this, "Offer accepted. Your placement offer record is in Documents.");
+                dialog.accept();
+            });
+            connect(decline, &QPushButton::clicked, &dialog, [this, &dialog, application]() {
+                if (QMessageBox::question(&dialog, "Decline offer",
+                        QString("Decline the offer from %1 for %2?")
+                            .arg(application.company, application.role)) != QMessageBox::Yes) return;
+                if (!ctx.store->declineOffer(email, application.company, application.role)) {
+                    QMessageBox::warning(&dialog, "Offer not declined",
+                                         "The offer could not be declined. It may have already changed.");
+                    return;
+                }
+                Theme::toast(this, "Offer declined");
+                dialog.accept();
+            });
+        }
+        buttons->addStretch();
+        auto *close = Theme::button("Close", "ghost");
+        connect(close, &QPushButton::clicked, &dialog, &QDialog::accept);
+        buttons->addWidget(close);
+        layout->addLayout(buttons);
+        dialog.exec();
+    }
+
+    void quickApply(const Company &drive) {
+        const auto currentStudent = ctx.store->findStudent(email);
+        const auto currentDrive = ctx.store->findDrive(drive.getName(), drive.getJobRole());
+        if (!currentStudent || !currentDrive) {
+            QMessageBox::warning(this, "Drive unavailable",
+                                 "The student profile or drive could not be loaded.");
+            return;
+        }
+        const Student &candidate = *currentStudent;
+        const Company &record = *currentDrive;
+        const QString eligibility = ctx.store->eligibilityForDrive(
+            email, record.getName(), record.getJobRole());
+        const bool duplicate = ctx.store->hasApplied(
+            candidate.getName(), record.getName(), record.getJobRole());
+
+        QDialog dialog(this);
+        dialog.setWindowTitle("Quick Apply");
+        dialog.resize(560, 500);
+        auto *layout = new QVBoxLayout(&dialog);
+        layout->addWidget(Theme::sectionHead(record.getName(), record.getJobRole()));
+        auto *summary = subCard();
+        auto *summaryLayout = Theme::vbox(summary, 14, 8);
+        summaryLayout->addWidget(Theme::label("Offered CTC  ·  " + Fmt::lpa(record.lpa()), "value"));
+        if (!record.getJobDescription().trimmed().isEmpty())
+            summaryLayout->addWidget(Theme::label(record.getJobDescription(), "muted", nullptr, true));
+        layout->addWidget(summary);
+
+        auto *resume = new QComboBox;
+        QVector<VaultDocument> resumeDocuments;
+        for (const VaultDocument &document : ctx.store->studentDocuments(email)) {
+            if (document.category != "Resume") continue;
+            resumeDocuments.append(document);
+            resume->addItem(document.name, document.id);
+        }
+        if (resumeDocuments.isEmpty()) {
+            resume->addItem("No resume uploaded");
+            resume->setEnabled(false);
+        }
+        auto *form = new QFormLayout;
+        form->addRow("Selected resume version", resume);
+        form->addRow("Academic record / CGPA", Theme::label(
+            candidate.cgpaValue() >= 0
+                ? QString("%1 / 10 · drive minimum %2").arg(candidate.getCgpa(),
+                    record.getMinCgpa().isEmpty() ? QStringLiteral("not specified") : record.getMinCgpa())
+                : QStringLiteral("CGPA not recorded"), "value"));
+        form->addRow("Branch eligibility", Theme::label(
+            record.getAllowedBranches().isEmpty()
+                ? QString("%1 · all branches").arg(candidate.branch())
+                : QString("%1 · eligible branches: %2").arg(candidate.branch(), record.getAllowedBranches()),
+            "value", nullptr, true));
+        form->addRow("Backlog requirements", Theme::label(
+            candidate.getBacklogs() == 0 ? QStringLiteral("No active backlogs · meets requirement")
+                                         : QString("%1 active backlog(s) · no active backlogs allowed")
+                                               .arg(candidate.getBacklogs()),
+            "value", nullptr, true));
+        const QString otherCriteria = record.getEligibility().trimmed().isEmpty()
+            ? QStringLiteral("Current graduating batch and campus placement policy apply.")
+            : record.getEligibility();
+        form->addRow("Other criteria", Theme::label(otherCriteria, "muted", nullptr, true));
+        layout->addLayout(form);
+
+        QString reason = eligibility;
+        if (duplicate) reason = "You have already applied to this drive.";
+        else if (reason.isEmpty() && resumeDocuments.isEmpty())
+            reason = "Upload a resume in Documents before applying.";
+        auto *eligibilityLabel = Theme::label(
+            reason.isEmpty() ? QStringLiteral("Eligible to apply") : reason,
+            reason.isEmpty() ? "success" : "warning", nullptr, true);
+        eligibilityLabel->setObjectName("quickApplyEligibility");
+        layout->addWidget(eligibilityLabel);
+
+        auto *buttons = new QHBoxLayout;
+        buttons->addStretch();
+        auto *cancel = Theme::button("Cancel", "ghost");
+        auto *submit = Theme::button("Confirm Application", "primary");
+        submit->setObjectName("quickApplySubmit");
+        submit->setEnabled(reason.isEmpty());
+        buttons->addWidget(cancel);
+        buttons->addWidget(submit);
+        layout->addLayout(buttons);
+        connect(cancel, &QPushButton::clicked, &dialog, &QDialog::reject);
+        connect(submit, &QPushButton::clicked, &dialog, [this, &dialog, &candidate, &record, resume]() {
+            if (QMessageBox::question(&dialog, "Submit application",
+                    QString("Apply to %1 for %2 using %3?")
+                        .arg(record.getName(), record.getJobRole(), resume->currentText()))
+                    != QMessageBox::Yes) return;
+            Application application{ candidate.getName(), record.getName(),
+                                     record.getJobRole(), "Applied" };
+            application.resumeDocumentId = resume->currentData().toLongLong();
+            if (!ctx.store->addApplication(application)) {
+                QMessageBox::warning(&dialog, "Application not submitted",
+                    "The application could not be saved. Check your eligibility or whether you already applied.");
+                return;
+            }
+            dialog.accept();
+            Theme::toast(this, QString("Application submitted to %1").arg(record.getName()));
+        });
+        dialog.exec();
     }
 
     QWidget *recommendedCard(const Student &s, const QVector<Application> &all) {
@@ -558,17 +861,10 @@ private:
             dh->addLayout(t, 1);
 
             auto *apply = Theme::button("Quick Apply", "primary");
+            apply->setObjectName("quickApplyButton");
             const Student me = s;
-            QObject::connect(apply, &QPushButton::clicked, this, [this, me, d]() {
-                const QString reason = ctx.store->eligibilityForDrive(email, d.getName(), d.getJobRole());
-                if (!reason.isEmpty()) {
-                    QMessageBox::information(this, "Not eligible", reason);
-                    return;
-                }
-                if (ctx.store->addApplication({ me.getName(), d.getName(), d.getJobRole(), "Applied" }))
-                    Theme::toast(this, QString("Application submitted to %1").arg(d.getName()));
-                else QMessageBox::warning(this, "Application not submitted",
-                                           "Your application could not be saved or you are not eligible.");
+            QObject::connect(apply, &QPushButton::clicked, this, [this, d]() {
+                quickApply(d);
             });
             dh->addWidget(apply, 0, Qt::AlignVCenter);
             v->addWidget(driveCard);
@@ -587,7 +883,7 @@ private:
             return;
         }
         const QByteArray contents = source.readAll();
-        if (!ctx.store->addStudentDocument(email, QFileInfo(path).fileName(), contents)) {
+        if (!ctx.store->addStudentDocument(email, QFileInfo(path).fileName(), contents, "Resume")) {
             QMessageBox::warning(this, "Upload failed", "Document could not be saved (maximum 25 MB).");
             return;
         }
@@ -711,18 +1007,25 @@ private:
         if (uploaded) Theme::toast(this, "Document added to your vault");
     }
 
-    void generateOfferLetter(const Application &application) {
-        const QString path = QFileDialog::getSaveFileName(this, "Save offer letter",
-            QDir::homePath() + "/offer-letter.pdf", "PDF files (*.pdf)");
-        if (path.isEmpty()) return;
-        QPdfWriter pdf(path);
-        pdf.setTitle("PlaceBridge offer letter");
-        QTextDocument doc;
-        doc.setHtml(QString("<h1>Placement Offer Acceptance</h1><p>Student: %1</p>"
-                            "<p>Company: %2</p><p>Role: %3</p><p>Status: Accepted</p>")
-                        .arg(application.student.toHtmlEscaped(), application.company.toHtmlEscaped(),
-                             application.role.toHtmlEscaped()));
-        doc.print(&pdf);
+    bool generateOfferLetter(const Application &application) {
+        QByteArray contents;
+        QBuffer buffer(&contents);
+        if (!buffer.open(QIODevice::WriteOnly)) return false;
+        {
+            QPdfWriter pdf(&buffer);
+            pdf.setTitle("PlaceBridge placement offer record");
+            pdf.setPageMargins(QMarginsF(15, 15, 15, 15));
+            QTextDocument doc;
+            doc.setHtml(QString("<h1>Placement Offer Acceptance Record</h1><p>Student: %1</p>"
+                                "<p>Company: %2</p><p>Role: %3</p><p>Status: Accepted</p>"
+                                "<p>This record confirms the student's acceptance of the offer.</p>")
+                            .arg(application.student.toHtmlEscaped(), application.company.toHtmlEscaped(),
+                                 application.role.toHtmlEscaped()));
+            doc.print(&pdf);
+        }
+        buffer.close();
+        return ctx.store->addStudentDocument(email,
+            QString("%1_Offer_Acceptance.pdf").arg(application.company), contents, "Offer Letter");
     }
 
 
@@ -746,5 +1049,583 @@ private:
         dialog.exec();
     }
 };
+
+class StudentDocumentsPage : public Theme::Page {
+    Ctx ctx;
+    QString email;
+    QTableWidget *table = nullptr;
+
+    qint64 selectedDocumentId() const {
+        return table && table->currentRow() >= 0 && table->item(table->currentRow(), 0)
+            ? table->item(table->currentRow(), 0)->data(Qt::UserRole).toLongLong() : 0;
+    }
+
+    std::optional<VaultDocument> selectedDocument() const {
+        const qint64 id = selectedDocumentId();
+        if (id <= 0) return std::nullopt;
+        for (const VaultDocument &document : ctx.store->studentDocuments(email))
+            if (document.id == id) return document;
+        return std::nullopt;
+    }
+
+    void refreshDocuments() {
+        const QVector<VaultDocument> documents = ctx.store->studentDocuments(email);
+        table->setRowCount(documents.size());
+        int offerLetters = 0;
+        for (int i = 0; i < documents.size(); ++i) {
+            const VaultDocument &document = documents[i];
+            if (document.category == "Offer Letter") ++offerLetters;
+            auto *name = new QTableWidgetItem(document.name);
+            name->setData(Qt::UserRole, document.id);
+            table->setItem(i, 0, name);
+            table->setItem(i, 1, new QTableWidgetItem(
+                QFileInfo(document.name).suffix().isEmpty()
+                    ? QStringLiteral("Unknown") : QFileInfo(document.name).suffix().toUpper()));
+            table->setItem(i, 2, new QTableWidgetItem(document.category));
+            const QDateTime uploaded = QDateTime::fromString(document.uploadedAt, Qt::ISODateWithMs);
+            table->setItem(i, 3, new QTableWidgetItem(uploaded.isValid()
+                ? uploaded.toLocalTime().toString("dd MMM yyyy hh:mm")
+                : QStringLiteral("Uploaded")));
+        }
+        table->setVisible(!documents.isEmpty());
+        if (documents.isEmpty()) {
+            table->setRowCount(0);
+            table->setToolTip("Upload your resume, marksheets, or supporting documents.");
+        }
+        if (offerLetters == 0) {
+            offerEmpty->setVisible(true);
+            offerEmpty->setText("No offer letter available yet. An offer acceptance record will appear here after you accept an offer.");
+        } else {
+            offerEmpty->setVisible(false);
+        }
+        documentsEmpty->setVisible(documents.isEmpty());
+    }
+
+    QLabel *offerEmpty = nullptr;
+    QWidget *documentsEmpty = nullptr;
+
+    void uploadDocument() {
+        const QStringList categories = { "Resume", "Academic Marksheet", "Semester Marksheet",
+                                         "Supporting Document" };
+        bool ok = false;
+        const QString category = QInputDialog::getItem(
+            this, "Document category", "Choose a document type:", categories, 0, false, &ok);
+        if (!ok) return;
+        const QString path = QFileDialog::getOpenFileName(
+            this, "Upload document", QDir::homePath(), "All files (*.*)");
+        if (path.isEmpty()) return;
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly)) {
+            QMessageBox::critical(this, "Upload failed", file.errorString());
+            return;
+        }
+        const QByteArray contents = file.readAll();
+        if (!ctx.store->addStudentDocument(email, QFileInfo(path).fileName(), contents, category)) {
+            QMessageBox::warning(this, "Upload failed",
+                "The document could not be saved. Files must be non-empty and no larger than 25 MB.");
+            return;
+        }
+        Theme::toast(this, "Document uploaded");
+    }
+
+    void openSelected() {
+        const auto document = selectedDocument();
+        if (!document) {
+            QMessageBox::information(this, "Select a document", "Choose a document first.");
+            return;
+        }
+        const QString directory = QDir(QStandardPaths::writableLocation(
+            QStandardPaths::TempLocation)).filePath("PlaceBridgeDocuments");
+        if (!QDir().mkpath(directory)) {
+            QMessageBox::critical(this, "Open failed", "Could not create a temporary folder.");
+            return;
+        }
+        const QString path = QDir(directory).filePath(
+            QString::number(document->id) + "_" + QFileInfo(document->name).fileName());
+        QSaveFile file(path);
+        if (!file.open(QIODevice::WriteOnly) || file.write(document->content) != document->content.size() ||
+            !file.commit()) {
+            QMessageBox::critical(this, "Open failed", "Could not stage this document for viewing.");
+            return;
+        }
+        if (!QDesktopServices::openUrl(QUrl::fromLocalFile(path)))
+            QMessageBox::warning(this, "Open failed",
+                "No application is associated with this file type.");
+    }
+
+    void downloadSelected() {
+        const auto document = selectedDocument();
+        if (!document) {
+            QMessageBox::information(this, "Select a document", "Choose a document first.");
+            return;
+        }
+        const QString destination = QFileDialog::getSaveFileName(
+            this, "Download document",
+            QDir(QDir::homePath()).filePath(QFileInfo(document->name).fileName()),
+            "All files (*.*)");
+        if (destination.isEmpty()) return;
+        QSaveFile file(destination);
+        if (!file.open(QIODevice::WriteOnly) ||
+            file.write(document->content) != document->content.size() || !file.commit()) {
+            QMessageBox::critical(this, "Download failed", file.errorString());
+            return;
+        }
+        Theme::toast(this, "Document downloaded");
+    }
+
+    void deleteSelected() {
+        const auto document = selectedDocument();
+        if (!document) {
+            QMessageBox::information(this, "Select a document", "Choose a document first.");
+            return;
+        }
+        if (QMessageBox::question(this, "Delete document",
+                QString("Permanently delete %1?").arg(document->name)) != QMessageBox::Yes) return;
+        if (!ctx.store->deleteStudentDocument(email, document->id)) {
+            QMessageBox::warning(this, "Delete failed", "The document could not be deleted.");
+            return;
+        }
+        Theme::toast(this, "Document deleted");
+    }
+
+public:
+    explicit StudentDocumentsPage(const Ctx &context) : ctx(context) {
+        setObjectName("studentDocumentsPage");
+        if (auto *student = dynamic_cast<Student *>(ctx.user)) email = student->getEmail();
+        lay->addWidget(Theme::hero("Document Centre", "Documents",
+            "Manage resume versions, academic records, supporting documents, and offer files."));
+
+        auto *card = new QFrame;
+        card->setObjectName("studentGlassCard");
+        card->setAttribute(Qt::WA_StyledBackground, true);
+        auto *layout = Theme::vbox(card, 20, 12);
+        auto *upload = Theme::button("Upload Document", "primary");
+        connect(upload, &QPushButton::clicked, this, [this]() { uploadDocument(); });
+        layout->addWidget(Theme::sectionHead("My Documents", "Stored securely in your PlaceBridge account.", upload));
+
+        table = new QTableWidget(0, 4);
+        table->setHorizontalHeaderLabels({ "Filename", "File type", "Category", "Upload status" });
+        table->setSelectionBehavior(QAbstractItemView::SelectRows);
+        table->setSelectionMode(QAbstractItemView::SingleSelection);
+        table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        table->verticalHeader()->hide();
+        table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+        table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+        table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+        table->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
+        documentsEmpty = Theme::emptyState("No documents uploaded yet",
+            "Upload your resume, academic marksheets, or supporting documents to get started.");
+        offerEmpty = Theme::label({}, "muted", nullptr, true);
+        offerEmpty->setObjectName("offerLetterEmptyState");
+        auto *actions = new QHBoxLayout;
+        auto *view = Theme::button("View", "soft");
+        auto *download = Theme::button("Download", "soft");
+        auto *remove = Theme::button("Delete", "danger");
+        connect(view, &QPushButton::clicked, this, [this]() { openSelected(); });
+        connect(download, &QPushButton::clicked, this, [this]() { downloadSelected(); });
+        connect(remove, &QPushButton::clicked, this, [this]() { deleteSelected(); });
+        actions->addWidget(view);
+        actions->addWidget(download);
+        actions->addWidget(remove);
+        actions->addStretch();
+        layout->addWidget(table);
+        layout->addWidget(documentsEmpty);
+        layout->addWidget(Theme::label("Offer Letters", "h3"));
+        layout->addWidget(offerEmpty);
+        layout->addLayout(actions);
+        lay->addWidget(card);
+        lay->addStretch();
+        refreshDocuments();
+    }
+};
+
+class InterviewPrepPage : public Theme::Page {
+    Ctx ctx;
+    QString email;
+    QBoxLayout *workspaceLayout = nullptr;
+    QBoxLayout *pageHeaderLayout = nullptr;
+    QFrame *readinessCard = nullptr;
+    QProgressBar *progress = nullptr;
+    QLabel *progressLabel = nullptr;
+    QLabel *progressHeadline = nullptr;
+    QVector<QFrame *> checklistRows;
+    QVector<QLabel *> checklistStates;
+    QStringList checklistKeys;
+    QTabWidget *companyTabs = nullptr;
+
+    static bool matchesCompany(const QString &activeCompany, const QString &company) {
+        if (activeCompany.compare(company, Qt::CaseInsensitive) == 0) return true;
+        return company == "TCS" && (activeCompany.startsWith("TCS", Qt::CaseInsensitive) ||
+                                    activeCompany.contains("Tata Consultancy", Qt::CaseInsensitive));
+    }
+
+    static QVector<QPair<QString, QStringList>> questionsFor(const QString &company) {
+        if (company == "TCS") return {
+            { "Aptitude", { "How would you solve a time-and-work problem with different individual rates?",
+                            "What is the probability of drawing two red balls without replacement?",
+                            "How do you quickly identify the next term in a number series?" } },
+            { "Technical", { "Explain OOP principles with an example from a project.",
+                             "How do arrays differ from linked lists in time and memory?",
+                             "Describe the phases of the software development life cycle." } },
+            { "HR", { "Tell me about a time you adapted to a team decision.",
+                      "How do you handle relocation or a change in project assignment?",
+                      "What are your strengths and one area you are improving?" } },
+            { "Frequently Asked Questions", { "What does the TCS role and training period involve?",
+                                               "How are project and location preferences considered?",
+                                               "What should I bring to the interview?" } }
+        };
+        if (company == "Infosys") return {
+            { "Aptitude", { "How would you compare two ratios and find the missing term?",
+                            "A train crosses a platform in a given time; how do you calculate its speed?",
+                            "How do you approach a data-interpretation question under time pressure?" } },
+            { "Technical", { "Explain abstraction and interfaces in a language you know.",
+                             "What is the difference between a process and a thread?",
+                             "Walk through a project challenge and how you tested your solution." } },
+            { "HR", { "Why are you interested in Infosys and this role?",
+                      "Describe a situation where you received constructive feedback.",
+                      "How do you prioritize when two deadlines conflict?" } },
+            { "Frequently Asked Questions", { "What are the stages of the Infosys hiring process?",
+                                               "How should I prepare to discuss my projects?",
+                                               "Which documents are commonly requested?" } }
+        };
+        if (company == "Accenture") return {
+            { "Aptitude", { "How do you estimate a percentage change across two periods?",
+                            "What information would you use to interpret a chart accurately?",
+                            "How would you prioritize tasks in a short case exercise?" } },
+            { "Technical", { "How would you explain cloud computing to a non-technical client?",
+                             "Describe a database query or API you built and its trade-offs.",
+                             "How do you investigate a production issue methodically?" } },
+            { "HR", { "Tell me about a time you worked with people who had different viewpoints.",
+                      "How would you clarify an ambiguous client requirement?",
+                      "Why does consulting and technology work interest you?" } },
+            { "Frequently Asked Questions", { "What capabilities does the role focus on?",
+                                               "How can I structure a concise case-study answer?",
+                                               "What should I know about team collaboration?" } }
+        };
+        if (company == "Wipro") return {
+            { "Aptitude", { "How would you solve a distance-speed-time question with changing speeds?",
+                            "How do you calculate compound interest over multiple periods?",
+                            "What is your approach to a timed logical-reasoning puzzle?" } },
+            { "Technical", { "Compare SQL joins and explain when you would use each.",
+                             "What are common causes of a failed deployment?",
+                             "Explain one programming concept using a practical example." } },
+            { "HR", { "What motivates you to begin your career at Wipro?",
+                      "Describe a time you learned a new tool quickly.",
+                      "How do you respond when a teammate disagrees with your approach?" } },
+            { "Frequently Asked Questions", { "What technical topics should I revise for this role?",
+                                               "How can I explain my contribution to a group project?",
+                                               "What interview documents should I keep ready?" } }
+        };
+        return {
+            { "Aptitude", { "How would you identify assumptions in a short reasoning question?",
+                            "What is an efficient way to compare percentages in a table?",
+                            "How do you manage time across sections in an online assessment?" } },
+            { "Technical", { "Explain a recent project and the design choices you made.",
+                             "How would you design a reliable service that handles retries?",
+                             "How do you choose test cases for a function with boundary inputs?" } },
+            { "HR", { "Why are you interested in Capgemini and this opportunity?",
+                      "Tell me about a time you took ownership of a difficult task.",
+                      "How do you keep learning when a project changes direction?" } },
+            { "Frequently Asked Questions", { "How should I prepare a concise project walkthrough?",
+                                               "Which skills are useful for this role?",
+                                               "What should I ask the interviewer at the end?" } }
+        };
+    }
+
+    void updateProgress(const QHash<QString, bool> &checks) {
+        int completed = 0;
+        int firstIncomplete = -1;
+        for (int i = 0; i < checklistKeys.size(); ++i) {
+            const bool done = checks.value(checklistKeys[i], false);
+            completed += done;
+            if (!done && firstIncomplete < 0) firstIncomplete = i;
+            checklistRows[i]->setProperty("done", done);
+            checklistRows[i]->style()->unpolish(checklistRows[i]);
+            checklistRows[i]->style()->polish(checklistRows[i]);
+            checklistStates[i]->setText(done ? QStringLiteral("Done")
+                : i == firstIncomplete ? QStringLiteral("In Progress") : QStringLiteral("Pending"));
+            checklistStates[i]->setProperty("done", done);
+            checklistStates[i]->style()->unpolish(checklistStates[i]);
+            checklistStates[i]->style()->polish(checklistStates[i]);
+        }
+        progress->setValue(qRound(100.0 * completed / 6));
+        progressHeadline->setText(QString("%1% Complete · (%2 of 6 steps)")
+                                      .arg(qRound(100.0 * completed / 6)).arg(completed));
+        progressLabel->setText("Your preparation progress is tracked automatically.");
+    }
+
+    void practiceQuestion(const QString &company, const QString &section,
+                          const QString &question) {
+        QDialog dialog(this);
+        dialog.setWindowTitle("Mock Interview Practice");
+        dialog.resize(520, 440);
+        auto *layout = new QVBoxLayout(&dialog);
+        layout->addWidget(Theme::sectionHead(company + " · " + section,
+            "Practice a structured response. Your draft is not sent to an AI service."));
+        layout->addWidget(Theme::label(question, "value", nullptr, true));
+        auto *answer = new QTextEdit;
+        answer->setPlaceholderText(section.contains("HR", Qt::CaseInsensitive)
+            ? "Outline your answer using Situation, Task, Action and Result."
+            : "Write down your approach, assumptions and final answer.");
+        answer->setMinimumHeight(190);
+        auto *wordCount = Theme::label("0 words", "muted");
+        connect(answer, &QTextEdit::textChanged, &dialog, [answer, wordCount]() {
+            const int count = answer->toPlainText().split(
+                QRegularExpression("\\s+"), Qt::SkipEmptyParts).size();
+            wordCount->setText(QString("%1 words").arg(count));
+        });
+        layout->addWidget(answer, 1);
+        layout->addWidget(wordCount);
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+        layout->addWidget(buttons);
+        dialog.exec();
+    }
+
+    void startMockPractice() {
+        if (!companyTabs) return;
+        const QString company = companyTabs->tabText(companyTabs->currentIndex()).section(" · ", 0, 0);
+        const auto sections = questionsFor(company);
+        if (sections.isEmpty() || sections.first().second.isEmpty()) return;
+        practiceQuestion(company, sections.first().first, sections.first().second.first());
+    }
+
+    QWidget *buildCompanyTab(const QString &company, bool active) {
+        auto *tab = new QWidget;
+        auto *tabLayout = new QVBoxLayout(tab);
+        tabLayout->setContentsMargins(2, 8, 2, 2);
+        tabLayout->setSpacing(10);
+        tabLayout->addWidget(Theme::sectionHead(
+            company + " Placement Question Bank",
+            "Aptitude · Technical · HR · Frequently Asked Questions"));
+        if (active)
+            tabLayout->addWidget(Theme::pill("Active application · prioritize this preparation", "success"),
+                                 0, Qt::AlignLeft);
+
+        const auto sections = questionsFor(company);
+        for (int sectionIndex = 0; sectionIndex < sections.size(); ++sectionIndex) {
+            const auto &section = sections[sectionIndex];
+            auto *accordion = new QFrame;
+            accordion->setObjectName("interviewPrepAccordion");
+            auto *accordionLayout = new QVBoxLayout(accordion);
+            accordionLayout->setContentsMargins(0, 0, 0, 0);
+            accordionLayout->setSpacing(0);
+            auto *heading = new QToolButton;
+            heading->setObjectName("interviewPrepAccordionHeader");
+            heading->setText(section.first);
+            heading->setCheckable(true);
+            heading->setChecked(sectionIndex == 0);
+            heading->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+            heading->setArrowType(sectionIndex == 0 ? Qt::DownArrow : Qt::RightArrow);
+            heading->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+            auto *questionList = new QWidget;
+            questionList->setObjectName("interviewPrepQuestionList");
+            auto *questionLayout = new QVBoxLayout(questionList);
+            questionLayout->setContentsMargins(10, 4, 10, 8);
+            questionLayout->setSpacing(6);
+            for (int i = 0; i < section.second.size(); ++i) {
+                auto *questionRow = new QFrame;
+                questionRow->setObjectName("interviewPrepQuestionRow");
+                auto *rowLayout = new QHBoxLayout(questionRow);
+                rowLayout->setContentsMargins(8, 7, 8, 7);
+                rowLayout->setSpacing(8);
+                auto *question = Theme::label(
+                    QString("Q%1. %2").arg(i + 1).arg(section.second[i]), "muted", nullptr, true);
+                question->setWordWrap(true);
+                auto *practice = Theme::button("Practice", "soft");
+                practice->setMinimumSize(76, 32);
+                connect(practice, &QPushButton::clicked, this,
+                    [this, company, sectionName = section.first, prompt = section.second[i]]() {
+                        practiceQuestion(company, sectionName, prompt);
+                    });
+                rowLayout->addWidget(question, 1);
+                rowLayout->addWidget(Theme::pill(sectionIndex == 3
+                    ? QStringLiteral("FAQ") : QStringLiteral("Practice"), "info"));
+                rowLayout->addWidget(practice);
+                questionLayout->addWidget(questionRow);
+            }
+            questionList->setVisible(sectionIndex == 0);
+            connect(heading, &QToolButton::toggled, accordion, [heading, questionList](bool expanded) {
+                heading->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
+                questionList->setVisible(expanded);
+            });
+            accordionLayout->addWidget(heading);
+            accordionLayout->addWidget(questionList);
+            tabLayout->addWidget(accordion);
+        }
+        tabLayout->addStretch();
+        auto *scroll = new QScrollArea;
+        scroll->setObjectName("interviewPrepCompanyScroll");
+        scroll->setWidgetResizable(true);
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        scroll->setWidget(tab);
+        return scroll;
+    }
+
+protected:
+    void resizeEvent(QResizeEvent *event) override {
+        Theme::Page::resizeEvent(event);
+        if (pageHeaderLayout)
+            pageHeaderLayout->setDirection(width() < 720
+                ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+        if (workspaceLayout) {
+            readinessCard->setMaximumWidth(width() < 980 ? QWIDGETSIZE_MAX : 360);
+            workspaceLayout->setDirection(width() < 980
+                ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+        }
+    }
+
+public:
+    explicit InterviewPrepPage(const Ctx &context) : ctx(context) {
+        setObjectName("studentInterviewPrepPage");
+        if (auto *student = dynamic_cast<Student *>(ctx.user)) email = student->getEmail();
+        lay->setSpacing(14);
+        auto *pageHeader = new QWidget;
+        pageHeaderLayout = new QBoxLayout(QBoxLayout::LeftToRight, pageHeader);
+        pageHeaderLayout->setContentsMargins(0, 0, 0, 0);
+        pageHeaderLayout->setSpacing(12);
+        pageHeaderLayout->addWidget(Theme::sectionHead("Interview Prep",
+            "Build readiness and explore practice questions by company."), 1);
+        auto *headerPractice = Theme::button("Practice Mock Interview", "primary");
+        headerPractice->setObjectName("startMockInterviewHeader");
+        pageHeaderLayout->addWidget(headerPractice);
+        lay->addWidget(pageHeader);
+        const QHash<QString, bool> saved = ctx.store->interviewPrepChecklist(email);
+        struct ChecklistStep {
+            QString key;
+            QString title;
+            QString description;
+        };
+        const QVector<ChecklistStep> steps = {
+            { "resume_reviewed", "Resume reviewed", "Tailored for your target roles" },
+            { "documents_ready", "Interview documents ready", "Resume, marksheets and ID uploaded" },
+            { "aptitude_completed", "Aptitude practice completed", "Quantitative and logical reasoning" },
+            { "technical_revised", "Technical concepts revised", "DSA, OOP, SQL and operating systems" },
+            { "hr_prepared", "HR questions prepared", "Common behavioral and situational prompts" },
+            { "company_researched", "Company research completed", "Review the role, company and drive" }
+        };
+        auto *workspace = new QWidget;
+        workspace->setObjectName("interviewPrepWorkspace");
+        workspaceLayout = new QBoxLayout(QBoxLayout::LeftToRight, workspace);
+        workspaceLayout->setContentsMargins(0, 0, 0, 0);
+        workspaceLayout->setSpacing(14);
+
+        readinessCard = new QFrame;
+        readinessCard->setObjectName("interviewPrepReadinessCard");
+        readinessCard->setAttribute(Qt::WA_StyledBackground, true);
+        readinessCard->setMinimumWidth(280);
+        readinessCard->setMaximumWidth(360);
+        readinessCard->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+        auto *readiness = Theme::vbox(readinessCard, 16, 10);
+        readiness->addWidget(Theme::sectionHead("Readiness Checklist",
+            "Preparation progress updates automatically."));
+        auto *progressPanel = new QFrame;
+        progressPanel->setObjectName("interviewPrepProgressPanel");
+        auto *progressLayout = Theme::vbox(progressPanel, 12, 8);
+        progressHeadline = Theme::label("0% Complete · (0 of 6 steps)", "h3");
+        progressHeadline->setObjectName("interviewPrepProgressHeadline");
+        progress = new QProgressBar;
+        progress->setRange(0, 100);
+        progress->setObjectName("interviewPrepProgress");
+        progressLabel = Theme::label("Your preparation progress is tracked automatically.", "muted", nullptr, true);
+        progressLayout->addWidget(progressHeadline);
+        progressLayout->addWidget(progress);
+        progressLayout->addWidget(progressLabel);
+        readiness->addWidget(progressPanel);
+
+        checklistKeys.reserve(steps.size());
+        for (const ChecklistStep &step : steps) {
+            checklistKeys.append(step.key);
+            auto *row = new QFrame;
+            row->setObjectName("interviewPrepChecklistRow");
+            row->setAttribute(Qt::WA_StyledBackground, true);
+            auto *rowLayout = new QHBoxLayout(row);
+            rowLayout->setContentsMargins(10, 8, 10, 8);
+            rowLayout->setSpacing(9);
+            auto *check = new QCheckBox;
+            check->setObjectName("interviewPrepCheck_" + step.key);
+            check->setChecked(saved.value(step.key, false));
+            auto *copy = new QVBoxLayout;
+            copy->setSpacing(2);
+            copy->addWidget(Theme::label(step.title, "value", nullptr, true));
+            copy->addWidget(Theme::label(step.description, "muted", nullptr, true));
+            auto *state = Theme::label("Pending", "muted");
+            state->setObjectName("interviewPrepCheckState_" + step.key);
+            checklistRows.append(row);
+            checklistStates.append(state);
+            rowLayout->addWidget(check);
+            rowLayout->addLayout(copy, 1);
+            rowLayout->addWidget(state);
+            readiness->addWidget(row);
+            connect(check, &QCheckBox::toggled, this, [this, key = step.key, check](bool done) {
+                if (!ctx.store->setInterviewPrepChecklist(email, key, done)) {
+                    QMessageBox::warning(this, "Progress not saved",
+                                         "Your preparation progress could not be saved.");
+                    QSignalBlocker blocker(check);
+                    check->setChecked(!done);
+                    return;
+                }
+                updateProgress(ctx.store->interviewPrepChecklist(email));
+            });
+        }
+
+        auto *practiceCard = new QFrame;
+        practiceCard->setObjectName("interviewPrepPracticeCard");
+        auto *practiceLayout = new QVBoxLayout(practiceCard);
+        practiceLayout->setContentsMargins(12, 10, 12, 10);
+        practiceLayout->setSpacing(6);
+        practiceLayout->addWidget(Theme::label("Mock Interview Practice", "h3"));
+        practiceLayout->addWidget(Theme::label(
+            "Try a question from the selected company and draft your response.", "muted", nullptr, true));
+        auto *practiceButton = Theme::button("Start Practice", "primary");
+        practiceButton->setObjectName("startMockInterview");
+        connect(practiceButton, &QPushButton::clicked, this, [this]() { startMockPractice(); });
+        practiceLayout->addWidget(practiceButton, 0, Qt::AlignLeft);
+        readiness->addWidget(practiceCard);
+
+        QSet<QString> activeCompanies;
+        for (const Application &application : ctx.store->applications()) {
+            const QString status = application.status.toCaseFolded();
+            if (application.status.isEmpty() || status.contains("accepted") ||
+                status.contains("declined") || status.contains("rejected") || status.contains("closed"))
+                continue;
+            activeCompanies.insert(application.company);
+        }
+        auto *resources = new QFrame;
+        resources->setObjectName("interviewPrepResourcesCard");
+        resources->setAttribute(Qt::WA_StyledBackground, true);
+        resources->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+        auto *resourceLayout = Theme::vbox(resources, 16, 10);
+        resourceLayout->addWidget(Theme::sectionHead("Company Preparation",
+            "Browse practice questions by target company and interview stage."));
+        companyTabs = new QTabWidget;
+        companyTabs->setObjectName("interviewPrepCompanyTabs");
+        companyTabs->setUsesScrollButtons(true);
+        const QStringList companies = { "TCS", "Infosys", "Accenture", "Wipro", "Capgemini" };
+        for (const QString &company : companies) {
+            bool active = false;
+            for (const QString &applied : activeCompanies)
+                active |= matchesCompany(applied, company);
+            companyTabs->addTab(buildCompanyTab(company, active),
+                                company + (active ? QStringLiteral(" · Active") : QString()));
+        }
+        resourceLayout->addWidget(companyTabs);
+        connect(headerPractice, &QPushButton::clicked, this,
+                [this]() { startMockPractice(); });
+
+        workspaceLayout->addWidget(readinessCard);
+        workspaceLayout->addWidget(resources, 1);
+        lay->addWidget(workspace);
+        lay->addStretch();
+        updateProgress(saved);
+        pageHeaderLayout->setDirection(width() < 720
+            ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+        workspaceLayout->setDirection(width() < 980
+            ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
+    }
+};
+
 
 #endif // STUDENT_PORTAL_H
