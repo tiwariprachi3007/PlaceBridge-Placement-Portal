@@ -69,7 +69,7 @@ Built with C++17 and Qt Widgets, it includes role-based workflows for drive elig
 - **Modern Dark-Glass UI**: Consistent midnight-navy (`#070D16`) glassmorphism theme with emerald-teal (`#10B981 → #2DD4BF`) gradients across Landing/Auth, Student Portal, Recruiter Suite, and Placement Office workspaces.
 
 ### 👥 1. Role-Based Access Control (4 Roles)
-- **Placement Office (Admin)**: Review actual placement metrics, filter by academic year, branch, and drive tier, monitor recruitment stages and at-risk students, approve recruiter drives, and export reports.
+- **Placement Office (Admin)**: Review actual placement metrics, filter by academic year, branch, and drive tier, monitor recruitment stages and at-risk students, click dashboard funnel, company, student, and drive rows to inspect their records, approve recruiter drives, and export reports.
 - **Department Coordinator**: Filter and review candidates within their assigned branch, monitor academic compliance, and issue branch-specific notices.
 - **Corporate Recruiter**: Post roles with eligibility criteria, filter the candidate roster, bulk-update pipeline stages on the Hiring Kanban/workflow, schedule interviews with conflict checks, extend offers, and export shortlists.
 - **Student**: Review profile readiness and independent verification status, inspect upcoming deadlines and next interviews, click any active application for a 6-stage recruitment timeline (`Application Submitted → Aptitude → Technical → HR → Offer Extended → Accepted/Declined`), accept or decline offers with confirmation and persistent records, Quick Apply with resume selection, manage documents, build ATS resumes, and rehearse with timed interview prep.
