@@ -602,7 +602,8 @@ private:
             appliedFallback.isValid() ? appliedFallback.date().toString("dd MMM yyyy")
                                       : QStringLiteral("Date not recorded"), "value"));
         details->addRow("Status", Theme::statusPill(application.status));
-        details->addRow("CTC", Theme::label(ctc.isEmpty() ? QStringLiteral("Not listed") : ctc, "value"));
+        const QString resolvedCtc = ctc.isEmpty() ? application.offerCtc : ctc;
+        details->addRow("CTC", Theme::label(resolvedCtc.isEmpty() ? QStringLiteral("Not listed") : resolvedCtc, "value"));
         layout->addLayout(details);
         layout->addWidget(Theme::label("Recruitment timeline", "h3"));
 
@@ -638,7 +639,7 @@ private:
             offerLayout->addWidget(Theme::label("Offer details", "h3"));
             offerLayout->addWidget(Theme::label(
                 QString("%1 · %2 · %3").arg(application.company, application.role,
-                    ctc.isEmpty() ? QStringLiteral("CTC not listed") : ctc), "value", nullptr, true));
+                    resolvedCtc.isEmpty() ? QStringLiteral("CTC not listed") : resolvedCtc), "value", nullptr, true));
             const QString offerState = application.offerDecision.isEmpty()
                 ? QStringLiteral("Please review the offer and choose whether to accept or decline.")
                 : QString("Your response: %1").arg(application.offerDecision);

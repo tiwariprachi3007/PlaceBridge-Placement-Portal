@@ -49,7 +49,7 @@ private slots:
 
     // ---------------------------------------------------------------- theme
     void themeTokensCoverBothModes() {
-        for (const QString &mode : { "Light", "Dark" }) {
+        for (const QString &mode : QStringList{ "Light", "Dark" }) {
             QSettings().setValue("theme/mode", mode);
             Theme::invalidateTokens();
             const Theme::Tokens t = Theme::tokens();
@@ -562,7 +562,7 @@ private slots:
 
         // every template renders, escapes input and stays distinct
         QString previous;
-        for (const QString &name : { "Modern", "Classic", "Minimal" }) {
+        for (const QString &name : QStringList{ "Modern", "Classic", "Minimal" }) {
             full.templateName = name;
             const QString html = ResumeDocumentRenderer::html(full);
             QVERIFY2(html.contains("Jordan Student"), qPrintable(name));
