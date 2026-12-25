@@ -1836,7 +1836,6 @@ inline QWidget *metricRow(const QString &title, const QString &note, const QStri
     if (!note.isEmpty()) left->addWidget(label(note, "muted"));
     top->addLayout(left, 1);
     auto *valueLabel = label(value, "h3");
-    valueLabel->setStyleSheet("font-variant-numeric:tabular-nums;");
     top->addWidget(valueLabel, 0, Qt::AlignRight | Qt::AlignVCenter);
     v->addLayout(top);
     v->addWidget(bar(pct, tone));
