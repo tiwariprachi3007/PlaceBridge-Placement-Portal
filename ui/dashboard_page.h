@@ -6,12 +6,33 @@
 #include "dialogs.h"
 #include <QFileDialog>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QPdfWriter>
 #include <QPrintPreviewDialog>
 #include <QPrinter>
 #include <QTextDocument>
 #include <QtCore/private/qzipwriter_p.h>
 #include <algorithm>
+#include <functional>
+
+class DashboardClickableRow : public QFrame {
+    std::function<void()> activated;
+
+protected:
+    void mouseReleaseEvent(QMouseEvent *event) override {
+        QFrame::mouseReleaseEvent(event);
+        if (event->button() == Qt::LeftButton && rect().contains(event->pos()) && activated)
+            activated();
+    }
+
+public:
+    explicit DashboardClickableRow(std::function<void()> onActivated, QWidget *parent = nullptr)
+        : QFrame(parent), activated(std::move(onActivated)) {
+        setObjectName("placementSubRow");
+        setAttribute(Qt::WA_StyledBackground, true);
+        setCursor(Qt::PointingHandCursor);
+    }
+};
 
 class PipelineFlowBar : public QWidget {
     int value;
@@ -577,21 +598,17 @@ private:
 
     void addFunnelRow(QVBoxLayout *layout, const QString &label, int value, int total,
                       const QStringList &records, const QColor &start, const QColor &end) {
-        auto *button = new QPushButton;
-        button->setObjectName("placementSubRow");
-        button->setCursor(Qt::PointingHandCursor);
-        button->setFlat(true);
+        auto *button = new DashboardClickableRow([this, label, records]() {
+            showRecords(label, records);
+        });
         auto *row = new QHBoxLayout(button);
-        row->setContentsMargins(9, 6, 9, 6);
+        row->setContentsMargins(10, 7, 10, 7);
         row->setSpacing(10);
         auto *name = Theme::label(label, "muted");
         name->setMinimumWidth(145);
         row->addWidget(name);
         row->addWidget(new PipelineFlowBar(value, qMax(1, total), start, end), 1);
         row->addWidget(Theme::label(QString::number(value), "value"));
-        connect(button, &QPushButton::clicked, this, [this, label, records]() {
-            showRecords(label, records);
-        });
         layout->addWidget(button);
     }
 
@@ -615,24 +632,7 @@ private:
                 if (!roles.contains(drive.getJobRole())) roles.append(drive.getJobRole());
                 peak = qMax(peak, drive.lpa());
             }
-            auto *row = new QPushButton;
-            row->setFlat(true);
-            row->setCursor(Qt::PointingHandCursor);
-            row->setObjectName("placementSubRow");
-            auto *line = new QHBoxLayout(row);
-            line->setContentsMargins(10, 8, 10, 8);
-            line->setSpacing(10);
-            line->addWidget(Theme::logo(Util::initialsOf(company), index % 2 == 0, 34));
-            auto *copy = new QVBoxLayout;
-            copy->setSpacing(1);
-            copy->addWidget(Theme::label(company, "h3"));
-            copy->addWidget(Theme::label(roles.join(", "), "muted", nullptr, true));
-            line->addLayout(copy, 1);
-            line->addWidget(Theme::label(QString("%1 offer%2").arg(ranked[index].first)
-                .arg(ranked[index].first == 1 ? "" : "s"), "value"));
-            line->addWidget(Theme::pill(peak > 12 ? "Super Dream" :
-                (peak >= 8 ? Fmt::lpa(peak) : "Recorded"), peak > 12 ? "success" : "info"));
-            connect(row, &QPushButton::clicked, this, [this, company, data]() {
+            auto *row = new DashboardClickableRow([this, company, data]() {
                 QStringList details;
                 for (const Company &drive : data.drives) {
                     if (drive.getName().compare(company, Qt::CaseInsensitive) != 0) continue;
@@ -646,6 +646,19 @@ private:
                 }
                 showRecords(company + " recruiting details", details);
             });
+            auto *line = new QHBoxLayout(row);
+            line->setContentsMargins(10, 8, 10, 8);
+            line->setSpacing(10);
+            line->addWidget(Theme::logo(Util::initialsOf(company), index % 2 == 0, 34));
+            auto *copy = new QVBoxLayout;
+            copy->setSpacing(1);
+            copy->addWidget(Theme::label(company, "h3"));
+            copy->addWidget(Theme::label(roles.join(", "), "muted", nullptr, true));
+            line->addLayout(copy, 1);
+            line->addWidget(Theme::label(QString("%1 offer%2").arg(ranked[index].first)
+                .arg(ranked[index].first == 1 ? "" : "s"), "value"));
+            line->addWidget(Theme::pill(peak > 12 ? "Super Dream" :
+                (peak >= 8 ? Fmt::lpa(peak) : "Recorded"), peak > 12 ? "success" : "info"));
             layout->addWidget(row);
         }
         if (ranked.isEmpty()) layout->addWidget(Theme::label("No extended offers recorded for this view.", "muted"));
@@ -719,12 +732,14 @@ private:
                 reason = candidateReason.isEmpty()
                     ? QStringLiteral("Does not meet current drive criteria") : candidateReason;
             }
-            auto *row = new QPushButton;
-            row->setFlat(true);
-            row->setCursor(Qt::PointingHandCursor);
-            row->setObjectName("placementSubRow");
+            const auto selectedIt = studentByName.constFind(student.getName());
+            const Student selected = selectedIt == studentByName.cend() ? student : selectedIt.value();
+            auto *row = new DashboardClickableRow([this, selected, data]() {
+                StudentInfoDialog dialog(selected, data.applications, this);
+                dialog.exec();
+            });
             auto *line = new QHBoxLayout(row);
-            line->setContentsMargins(9, 7, 9, 7);
+            line->setContentsMargins(10, 8, 10, 8);
             line->setSpacing(8);
             auto *copy = new QVBoxLayout;
             copy->setSpacing(1);
@@ -735,12 +750,6 @@ private:
                 "muted", nullptr, true));
             line->addLayout(copy, 1);
             line->addWidget(Theme::pill("Unplaced", "amber"));
-            const auto selectedIt = studentByName.constFind(student.getName());
-            const Student selected = selectedIt == studentByName.cend() ? student : selectedIt.value();
-            connect(row, &QPushButton::clicked, this, [this, selected, data]() {
-                StudentInfoDialog dialog(selected, data.applications, this);
-                dialog.exec();
-            });
             layout->addWidget(row);
             if (++shown == 6) break;
         }
@@ -795,16 +804,7 @@ private:
                 .arg(drive.getName(), drive.getJobRole(),
                      date.isValid() ? date.toString("dd MMM yyyy") : QStringLiteral("Date not set"))
                 .arg(total).arg(total == 1 ? "" : "s").arg(offers).arg(offers == 1 ? "" : "s");
-            auto *row = new QPushButton;
-            row->setFlat(true);
-            row->setCursor(Qt::PointingHandCursor);
-            row->setObjectName("placementSubRow");
-            auto *line = new QHBoxLayout(row);
-            line->setContentsMargins(10, 8, 10, 8);
-            line->setSpacing(10);
-            line->addWidget(Theme::label(info, "muted", nullptr, true), 1);
-            line->addWidget(Theme::pill(status, tone));
-            connect(row, &QPushButton::clicked, this, [this, drive, data]() {
+            auto *row = new DashboardClickableRow([this, drive, data]() {
                 QStringList details{
                     QString("Role: %1").arg(drive.getJobRole()),
                     QString("CTC: %1").arg(Fmt::lpa(drive.lpa())),
@@ -818,6 +818,11 @@ private:
                         details << QString("%1 · %2").arg(application.student, application.status);
                 showRecords(drive.getName() + " · " + drive.getJobRole(), details);
             });
+            auto *line = new QHBoxLayout(row);
+            line->setContentsMargins(10, 8, 10, 8);
+            line->setSpacing(10);
+            line->addWidget(Theme::label(info, "muted", nullptr, true), 1);
+            line->addWidget(Theme::pill(status, tone));
             layout->addWidget(row);
         }
         if (drives.isEmpty())
