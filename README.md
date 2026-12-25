@@ -66,11 +66,13 @@ Built with C++17 and Qt Widgets, it includes role-based workflows for drive elig
 
 ## ✨ Key Features & Capabilities
 
+- **Modern Dark-Glass UI**: Consistent midnight-navy (`#070D16`) glassmorphism theme with emerald-teal (`#10B981 → #2DD4BF`) gradients across Landing/Auth, Student Portal, Recruiter Suite, and Placement Office workspaces.
+
 ### 👥 1. Role-Based Access Control (4 Roles)
 - **Placement Office (Admin)**: Review actual placement metrics, filter by academic year, branch, and drive tier, monitor recruitment stages and at-risk students, approve recruiter drives, and export reports.
 - **Department Coordinator**: Filter and review candidates within their assigned branch, monitor academic compliance, and issue branch-specific notices.
-- **Corporate Recruiter**: Post roles with eligibility criteria, review and bulk-update candidate stages, schedule interviews with conflict checks, preview offer rollouts, and export shortlists.
-- **Student**: Review eligible drives and Quick Apply requirements, follow applications and offer decisions, manage documents and resume versions, and prepare with company-wise interview questions.
+- **Corporate Recruiter**: Post roles with eligibility criteria, filter the candidate roster, bulk-update pipeline stages on the Hiring Kanban/workflow, schedule interviews with conflict checks, extend offers, and export shortlists.
+- **Student**: Review profile readiness and independent verification status, inspect upcoming deadlines and next interviews, click any active application for a 6-stage recruitment timeline (`Application Submitted → Aptitude → Technical → HR → Offer Extended → Accepted/Declined`), accept or decline offers with confirmation and persistent records, Quick Apply with resume selection, manage documents, build ATS resumes, and rehearse with timed interview prep.
 
 ### 🎯 2. Intelligent Drive & Placement Management
 - **Tier-based Placement Policy**: Support for Regular, Dream, and Super Dream tiers with configurable max-offer limits.
@@ -78,12 +80,15 @@ Built with C++17 and Qt Widgets, it includes role-based workflows for drive elig
 - **Application Pipeline**: Multi-round progression tracking (Aptitude $\rightarrow$ Technical Interview $\rightarrow$ HR Round $\rightarrow$ Offer).
 - **Conflict-Aware Interview Calendar**: Automatic collision detection preventing overlapping interview schedules.
 
-### 📄 3. Integrated Resume Studio
-- Interactive live resume builder with support for **Modern**, **Classic**, and **Minimalist** templates.
-- Section management: Education, Technical Skills, Projects, Experience, and Certifications.
-- Direct **PDF Export** using native Qt PrintSupport.
-- Student document vault for resumes, academic records, supporting documents, and offer letters.
-- Interview preparation checklist with progress tracking and company-specific practice questions.
+### 📄 3. Integrated Resume Studio & Interview Prep
+- Interactive live resume builder with **Modern**, **Classic**, and **Minimal** templates, live zoom (`75%–125%`), margin toggle, and page counter.
+- **Actionable Strength Card & ATS Tips**: Real-time resume strength score with one-click section jump links for missing fields plus inline ATS guidance for Professional Summary and Technical Skills.
+- **One-Click Exports**: `Import from Profile`, `Save to Vault` (exports A4 PDF bytes straight to the student's Document Vault for Quick Apply), and local **PDF Export** via Qt PrintSupport.
+- **Document Vault**: Upload, preview, download, and delete resumes, academic marksheets, supporting documents, and generated offer acceptance records.
+- **Interview Prep Workspace**:
+  - Persistent 6-step Readiness Checklist with progress tracking.
+  - Stage & keyword filters (`All`, `Aptitude`, `Technical`, `HR`, `FAQ`) across company tabs (`TCS`, `Infosys`, `Accenture`, `Wipro`, `Capgemini`, plus active application companies auto-prioritized).
+  - **Timed Mock Interview Coach**: Built-in Start/Pause/Reset target timer, STAR/Technical/Aptitude framework tips, auto-saved local drafts, and live practiced question counter.
 
 ### 📊 4. Real-Time Placement Analytics & Reporting
 - Filterable placement KPIs, branch-normalized analytics, compensation brackets, an interactive recruitment funnel, and offer tracking.
@@ -256,8 +261,9 @@ PlaceBridge/
 ├── ui/                         # Qt Widgets UI pages & views
 │   ├── login_page.h            # Welcome & authentication portal
 │   ├── dashboard_page.h        # Placement statistics & quick actions
-│   ├── student_portal.h        # Student discovery & application interface
-│   ├── resume_studio.h         # Interactive resume builder
+│   ├── student_portal.h        # Student portal, document vault & timed interview prep
+│   ├── recruiter_page.h        # Corporate recruiter hiring suite & offer workflow
+│   ├── resume_studio.h         # Interactive resume builder, ATS score & PDF/vault export
 │   ├── drives_page.h           # Drive listings & filtering
 │   ├── calendar_page.h         # Interview scheduling & conflicts
 │   ├── reports_page.h          # Analytics & data export
