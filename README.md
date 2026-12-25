@@ -18,6 +18,11 @@
 
 Built with C++17 and Qt Widgets, it includes role-based workflows for drive eligibility, applications, interviews, offers, document management, and placement analytics.
 
+### Recent workflow improvements
+
+- **Resume Studio** now pairs its readiness score with actionable section links and inline ATS guidance. Students can save a generated A4 resume directly to the Document Vault for Quick Apply or export it locally as a PDF.
+- **Interview Prep** combines a persistent six-step checklist and company/stage/keyword question filters with a timed mock interview coach. Practice drafts and question counts are saved locally.
+
 ---
 
 ## 🖼️ Application Screenshots
