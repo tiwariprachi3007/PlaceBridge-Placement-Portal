@@ -460,6 +460,21 @@ private slots:
             QVERIFY(applicationPersisted);
             QVERIFY(store.interviewPrepChecklist(kStudent).value("resume_reviewed"));
             QVERIFY(store.deleteStudentDocument(kStudent, resumeId));
+
+            const auto student = store.findStudent(kStudent);
+            QVERIFY(student);
+            Student session(*student);
+            Ctx context{ &store, &session, {}, {} };
+            InterviewPrepPage prepPage(context);
+            realize(&prepPage, 1200, 820);
+            auto *filter = prepPage.findChild<QLineEdit *>("interviewPrepSearchFilter");
+            auto *badge = prepPage.findChild<QLabel *>("interviewPrepPracticedBadge");
+            auto *tabs = prepPage.findChild<QTabWidget *>("interviewPrepCompanyTabs");
+            QVERIFY(filter && badge && tabs);
+            QVERIFY(tabs->count() >= 5);
+            QVERIFY(badge->text().contains("practiced"));
+            filter->setText("binary tree");
+            filter->clear();
         }
     }
 

@@ -13,6 +13,9 @@
 #include <QBuffer>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QButtonGroup>
+#include <QCryptographicHash>
+#include <QTimer>
 #include <QGroupBox>
 #include <QProgressBar>
 #include <QTabWidget>
@@ -1249,15 +1252,112 @@ class InterviewPrepPage : public Theme::Page {
     QProgressBar *progress = nullptr;
     QLabel *progressLabel = nullptr;
     QLabel *progressHeadline = nullptr;
+    QLabel *practicedBadge = nullptr;
     QVector<QFrame *> checklistRows;
     QVector<QLabel *> checklistStates;
     QStringList checklistKeys;
     QTabWidget *companyTabs = nullptr;
+    QLineEdit *searchFilter = nullptr;
+    QString activeCategory = QStringLiteral("All");
+
+    struct QuestionRowMeta {
+        int tabIndex = 0;
+        QString company;
+        QString section;
+        QString question;
+        int sectionIndex = 0;
+        QFrame *accordion = nullptr;
+        QToolButton *heading = nullptr;
+        QWidget *questionList = nullptr;
+        QFrame *row = nullptr;
+        QLabel *badge = nullptr;
+    };
+    QVector<QuestionRowMeta> allQuestions;
 
     static bool matchesCompany(const QString &activeCompany, const QString &company) {
         if (activeCompany.compare(company, Qt::CaseInsensitive) == 0) return true;
-        return company == "TCS" && (activeCompany.startsWith("TCS", Qt::CaseInsensitive) ||
-                                    activeCompany.contains("Tata Consultancy", Qt::CaseInsensitive));
+        if (company == "TCS" && (activeCompany.startsWith("TCS", Qt::CaseInsensitive) ||
+                                 activeCompany.contains("Tata Consultancy", Qt::CaseInsensitive)))
+            return true;
+        return activeCompany.contains(company, Qt::CaseInsensitive);
+    }
+
+    QString practiceSettingsKey(const QString &company, const QString &question) const {
+        const QString seed = email.trimmed().toLower() + QLatin1Char('|') +
+                             company.trimmed().toLower() + QLatin1Char('|') + question.trimmed();
+        const QByteArray digest = QCryptographicHash::hash(seed.toUtf8(), QCryptographicHash::Sha256).toHex();
+        return QStringLiteral("drafts/") + QString::fromLatin1(digest);
+    }
+
+    QString savedDraft(const QString &company, const QString &question) const {
+        QSettings settings("PlaceBridge", "InterviewPrep");
+        return settings.value(practiceSettingsKey(company, question)).toString();
+    }
+
+    void saveDraft(const QString &company, const QString &question, const QString &text) const {
+        QSettings settings("PlaceBridge", "InterviewPrep");
+        const QString key = practiceSettingsKey(company, question);
+        if (text.trimmed().isEmpty()) settings.remove(key);
+        else settings.setValue(key, text);
+    }
+
+    static bool isPracticedDraft(const QString &text) {
+        return text.split(QRegularExpression("\\s+"), Qt::SkipEmptyParts).size() >= 5;
+    }
+
+    void updatePracticedSummary() {
+        int practiced = 0;
+        for (const QuestionRowMeta &meta : allQuestions) {
+            const bool done = isPracticedDraft(savedDraft(meta.company, meta.question));
+            if (done) ++practiced;
+            if (meta.badge) {
+                meta.badge->setText(done ? QStringLiteral("Practiced ✓")
+                    : meta.sectionIndex == 3 ? QStringLiteral("FAQ") : QStringLiteral("Practice"));
+                meta.badge->setProperty("tone", done ? QStringLiteral("success") : QStringLiteral("info"));
+                meta.badge->style()->unpolish(meta.badge);
+                meta.badge->style()->polish(meta.badge);
+            }
+        }
+        if (practicedBadge)
+            practicedBadge->setText(QString("%1 / %2 questions practiced").arg(practiced).arg(allQuestions.size()));
+    }
+
+    void applyQuestionFilters() {
+        const QString query = searchFilter ? searchFilter->text().trimmed().toCaseFolded() : QString();
+        struct SectionStats { int visible = 0; QToolButton *heading = nullptr; QFrame *accordion = nullptr; };
+        QHash<QFrame *, SectionStats> perAccordion;
+        for (const QuestionRowMeta &meta : allQuestions) {
+            auto &st = perAccordion[meta.accordion];
+            st.heading = meta.heading;
+            st.accordion = meta.accordion;
+
+            const bool catMatch = activeCategory == QStringLiteral("All") ||
+                                  (activeCategory == QStringLiteral("FAQ")
+                                      ? meta.section.contains("Frequently", Qt::CaseInsensitive)
+                                      : meta.section.compare(activeCategory, Qt::CaseInsensitive) == 0);
+            const bool textMatch = query.isEmpty() ||
+                                   meta.question.toCaseFolded().contains(query) ||
+                                   meta.section.toCaseFolded().contains(query);
+            const bool show = catMatch && textMatch;
+            if (meta.row) meta.row->setVisible(show);
+            if (show) ++st.visible;
+        }
+        for (auto it = perAccordion.begin(); it != perAccordion.end(); ++it) {
+            const SectionStats &st = it.value();
+            if (st.accordion) st.accordion->setVisible(st.visible > 0);
+            if (st.visible > 0 && (!query.isEmpty() || activeCategory != QStringLiteral("All")) && st.heading)
+                st.heading->setChecked(true);
+        }
+    }
+
+    static QString frameworkTipFor(const QString &section) {
+        if (section.contains("HR", Qt::CaseInsensitive))
+            return QStringLiteral("STAR Framework: Situation -> Task -> Action (what YOU did) -> Result (measurable outcome). Target ~2 min.");
+        if (section.contains("Technical", Qt::CaseInsensitive))
+            return QStringLiteral("Technical Flow: Clarify constraints -> Brute-force idea -> Optimal approach & Big-O -> Edge cases & tests. Target ~5 min.");
+        if (section.contains("Aptitude", Qt::CaseInsensitive))
+            return QStringLiteral("Aptitude Flow: Write known variables -> Choose formula/ratio -> Solve cleanly -> Sanity-check units & bounds.");
+        return QStringLiteral("Keep answers concise, specific to the role description, and tied to your real project experience.");
     }
 
     static QVector<QPair<QString, QStringList>> questionsFor(const QString &company) {
@@ -1317,6 +1417,48 @@ class InterviewPrepPage : public Theme::Page {
                                                "How can I explain my contribution to a group project?",
                                                "What interview documents should I keep ready?" } }
         };
+        if (company == "Amazon") return {
+            { "Aptitude", { "Estimate throughput and peak storage for a campus drive registration surge.",
+                            "How do you break down latency percentiles (p50 vs p99) under load?",
+                            "Analyze a conditional probability bug-triage scenario step by step." } },
+            { "Technical", { "Design an LRU cache supporting O(1) get and put operations.",
+                             "Find the lowest common ancestor in a binary tree and discuss space complexity.",
+                             "Explain database indexing trade-offs between read speed and write overhead." } },
+            { "HR", { "Tell me about a time you took ownership when something broke outside your scope.",
+                      "Describe a situation where you disagreed with a peer and relied on data.",
+                      "Share a project where you simplified a complex design for the end user." } },
+            { "Frequently Asked Questions", { "How heavily do Amazon interviews weigh Leadership Principles?",
+                                               "Should I start with brute force before optimizing code?",
+                                               "What follow-up questions highlight Customer Obsession?" } }
+        };
+        if (company == "Microsoft") return {
+            { "Aptitude", { "How do you reason through edge cases in state-machine word problems?",
+                            "Analyze time-zone synchronization edge cases across distributed clients.",
+                            "Estimate memory footprint of storing 10M short strings in memory." } },
+            { "Technical", { "Detect a cycle in a directed graph and explain DFS coloring vs Kahn's algorithm.",
+                             "Design a thread-safe producer-consumer queue using mutexes and condition variables.",
+                             "Explain virtual memory paging, page faults, and TLB hits clearly." } },
+            { "HR", { "Describe a time you mentored or helped unblock a teammate.",
+                      "How do you turn an ambiguous problem statement into concrete milestones?",
+                      "Tell me about a mistake you caught early through testing or code review." } },
+            { "Frequently Asked Questions", { "How does Microsoft evaluate coding clarity alongside optimality?",
+                                               "What system design basics are expected for new-grad SDE roles?",
+                                               "How should I frame growth mindset examples?" } }
+        };
+        if (company == "Google") return {
+            { "Aptitude", { "Analyze expected runtime for randomized quickselect on large datasets.",
+                            "Evaluate combinatorics bounds on graph path counts with constraints.",
+                            "Work through invariant-based correctness checks for greedy algorithms." } },
+            { "Technical", { "Given intervals and queries, design an efficient sweep-line or binary-search solution.",
+                             "Explain shortest paths in weighted vs unweighted graphs (BFS, Dijkstra, Bellman-Ford).",
+                             "Walk through dry-running code on empty, duplicate, and max-bound inputs." } },
+            { "HR", { "How do you navigate conflicting feedback during peer design reviews?",
+                      "Share a project where you scaled an idea beyond the initial prompt.",
+                      "What excites you about building reliable developer or user tooling at scale?" } },
+            { "Frequently Asked Questions", { "How is 'Googleyness' evaluated alongside algorithmic problem solving?",
+                                               "How should I communicate while thinking during live coding?",
+                                               "What complexity details should always be stated unprompted?" } }
+        };
         return {
             { "Aptitude", { "How would you identify assumptions in a short reasoning question?",
                             "What is an efficient way to compare percentages in a table?",
@@ -1324,7 +1466,7 @@ class InterviewPrepPage : public Theme::Page {
             { "Technical", { "Explain a recent project and the design choices you made.",
                              "How would you design a reliable service that handles retries?",
                              "How do you choose test cases for a function with boundary inputs?" } },
-            { "HR", { "Why are you interested in Capgemini and this opportunity?",
+            { "HR", { QString("Why are you interested in %1 and this opportunity?").arg(company),
                       "Tell me about a time you took ownership of a difficult task.",
                       "How do you keep learning when a project changes direction?" } },
             { "Frequently Asked Questions", { "How should I prepare a concise project walkthrough?",
@@ -1359,29 +1501,103 @@ class InterviewPrepPage : public Theme::Page {
                           const QString &question) {
         QDialog dialog(this);
         dialog.setWindowTitle("Mock Interview Practice");
-        dialog.resize(520, 440);
+        dialog.resize(620, 540);
         auto *layout = new QVBoxLayout(&dialog);
+        layout->setSpacing(10);
         layout->addWidget(Theme::sectionHead(company + " · " + section,
-            "Practice a structured response. Your draft is not sent to an AI service."));
-        layout->addWidget(Theme::label(question, "value", nullptr, true));
+            "Drafts auto-save locally on this device. No external AI service is contacted."));
+        layout->addWidget(Theme::label(question, "h3", nullptr, true));
+
+        auto *tipCard = new QFrame;
+        tipCard->setObjectName("studentSubCard");
+        tipCard->setAttribute(Qt::WA_StyledBackground, true);
+        auto *tipLay = new QVBoxLayout(tipCard);
+        tipLay->setContentsMargins(12, 8, 12, 8);
+        tipLay->setSpacing(3);
+        tipLay->addWidget(Theme::label("RESPONSE FRAMEWORK", "eyebrow"));
+        tipLay->addWidget(Theme::label(frameworkTipFor(section), "muted", nullptr, true));
+        layout->addWidget(tipCard);
+
+        const int targetSeconds = section.contains("Technical", Qt::CaseInsensitive) ? 300 : 120;
+        int elapsedSeconds = 0;
+        auto *timerBar = new QHBoxLayout;
+        timerBar->setSpacing(8);
+        auto *timerLabel = Theme::label(
+            QString("Timer: 00:00 / %1:%2").arg(targetSeconds / 60, 2, 10, QLatin1Char('0'))
+                .arg(targetSeconds % 60, 2, 10, QLatin1Char('0')), "value");
+        auto *timerToggle = Theme::button("Start Timer", "primary");
+        auto *timerReset = Theme::button("Reset", "soft");
+        timerBar->addWidget(timerLabel, 1);
+        timerBar->addWidget(timerToggle);
+        timerBar->addWidget(timerReset);
+        layout->addLayout(timerBar);
+
+        auto *timer = new QTimer(&dialog);
+        timer->setInterval(1000);
+        auto refreshTimer = [&]() {
+            const int mm = elapsedSeconds / 60;
+            const int ss = elapsedSeconds % 60;
+            const int tm = targetSeconds / 60;
+            const int ts = targetSeconds % 60;
+            timerLabel->setText(QString("Timer: %1:%2 / %3:%4%5")
+                .arg(mm, 2, 10, QLatin1Char('0')).arg(ss, 2, 10, QLatin1Char('0'))
+                .arg(tm, 2, 10, QLatin1Char('0')).arg(ts, 2, 10, QLatin1Char('0'))
+                .arg(elapsedSeconds > targetSeconds ? QStringLiteral(" (Over target)") : QString()));
+        };
+        connect(timer, &QTimer::timeout, &dialog, [&]() {
+            ++elapsedSeconds;
+            refreshTimer();
+        });
+        connect(timerToggle, &QPushButton::clicked, &dialog, [&]() {
+            if (timer->isActive()) {
+                timer->stop();
+                timerToggle->setText("Resume Timer");
+            } else {
+                timer->start();
+                timerToggle->setText("Pause Timer");
+            }
+        });
+        connect(timerReset, &QPushButton::clicked, &dialog, [&]() {
+            timer->stop();
+            elapsedSeconds = 0;
+            timerToggle->setText("Start Timer");
+            refreshTimer();
+        });
+
         auto *answer = new QTextEdit;
         answer->setPlaceholderText(section.contains("HR", Qt::CaseInsensitive)
             ? "Outline your answer using Situation, Task, Action and Result."
-            : "Write down your approach, assumptions and final answer.");
+            : "Write down your approach, time/space complexity, assumptions, and final answer.");
         answer->setMinimumHeight(190);
-        auto *wordCount = Theme::label("0 words", "muted");
-        connect(answer, &QTextEdit::textChanged, &dialog, [answer, wordCount]() {
+        answer->setPlainText(savedDraft(company, question));
+
+        auto *statusRow = new QHBoxLayout;
+        auto *wordCount = Theme::label("0 words · Auto-saved locally", "muted");
+        auto updateWords = [answer, wordCount]() {
             const int count = answer->toPlainText().split(
                 QRegularExpression("\\s+"), Qt::SkipEmptyParts).size();
-            wordCount->setText(QString("%1 words").arg(count));
+            wordCount->setText(QString("%1 words · Auto-saved locally").arg(count));
+        };
+        updateWords();
+        connect(answer, &QTextEdit::textChanged, &dialog,
+                [this, company, question, answer, updateWords]() {
+            saveDraft(company, question, answer->toPlainText());
+            updateWords();
+            updatePracticedSummary();
         });
+        auto *clearBtn = Theme::button("Clear Draft", "soft");
+        connect(clearBtn, &QPushButton::clicked, &dialog, [answer]() { answer->clear(); });
+        statusRow->addWidget(wordCount, 1);
+        statusRow->addWidget(clearBtn);
         layout->addWidget(answer, 1);
-        layout->addWidget(wordCount);
+        layout->addLayout(statusRow);
+
         auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
         connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
         connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
         layout->addWidget(buttons);
         dialog.exec();
+        updatePracticedSummary();
     }
 
     void startMockPractice() {
@@ -1392,7 +1608,7 @@ class InterviewPrepPage : public Theme::Page {
         practiceQuestion(company, sections.first().first, sections.first().second.first());
     }
 
-    QWidget *buildCompanyTab(const QString &company, bool active) {
+    QWidget *buildCompanyTab(const QString &company, bool active, int tabIndex) {
         auto *tab = new QWidget;
         auto *tabLayout = new QVBoxLayout(tab);
         tabLayout->setContentsMargins(2, 8, 2, 2);
@@ -1409,12 +1625,13 @@ class InterviewPrepPage : public Theme::Page {
             const auto &section = sections[sectionIndex];
             auto *accordion = new QFrame;
             accordion->setObjectName("interviewPrepAccordion");
+            accordion->setAttribute(Qt::WA_StyledBackground, true);
             auto *accordionLayout = new QVBoxLayout(accordion);
             accordionLayout->setContentsMargins(0, 0, 0, 0);
             accordionLayout->setSpacing(0);
             auto *heading = new QToolButton;
             heading->setObjectName("interviewPrepAccordionHeader");
-            heading->setText(section.first);
+            heading->setText(section.first + QString(" (%1)").arg(section.second.size()));
             heading->setCheckable(true);
             heading->setChecked(sectionIndex == 0);
             heading->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
@@ -1434,6 +1651,8 @@ class InterviewPrepPage : public Theme::Page {
                 auto *question = Theme::label(
                     QString("Q%1. %2").arg(i + 1).arg(section.second[i]), "muted", nullptr, true);
                 question->setWordWrap(true);
+                auto *badge = Theme::pill(sectionIndex == 3
+                    ? QStringLiteral("FAQ") : QStringLiteral("Practice"), "info");
                 auto *practice = Theme::button("Practice", "soft");
                 practice->setMinimumSize(76, 32);
                 connect(practice, &QPushButton::clicked, this,
@@ -1441,10 +1660,12 @@ class InterviewPrepPage : public Theme::Page {
                         practiceQuestion(company, sectionName, prompt);
                     });
                 rowLayout->addWidget(question, 1);
-                rowLayout->addWidget(Theme::pill(sectionIndex == 3
-                    ? QStringLiteral("FAQ") : QStringLiteral("Practice"), "info"));
+                rowLayout->addWidget(badge);
                 rowLayout->addWidget(practice);
                 questionLayout->addWidget(questionRow);
+
+                allQuestions.append({ tabIndex, company, section.first, section.second[i],
+                                      sectionIndex, accordion, heading, questionList, questionRow, badge });
             }
             questionList->setVisible(sectionIndex == 0);
             connect(heading, &QToolButton::toggled, accordion, [heading, questionList](bool expanded) {
@@ -1487,8 +1708,16 @@ public:
         pageHeaderLayout = new QBoxLayout(QBoxLayout::LeftToRight, pageHeader);
         pageHeaderLayout->setContentsMargins(0, 0, 0, 0);
         pageHeaderLayout->setSpacing(12);
-        pageHeaderLayout->addWidget(Theme::sectionHead("Interview Prep",
-            "Build readiness and explore practice questions by company."), 1);
+        auto *titleCol = new QVBoxLayout;
+        titleCol->setContentsMargins(0, 0, 0, 0);
+        titleCol->setSpacing(4);
+        titleCol->addWidget(Theme::label("INTERVIEW READINESS & QUESTION BANK", "eyebrow"));
+        titleCol->addWidget(Theme::sectionHead("Interview Prep",
+            "Track readiness, rehearse with a timed coach, and review company-specific questions."));
+        pageHeaderLayout->addLayout(titleCol, 1);
+        practicedBadge = Theme::pill("0 / 0 questions practiced", "info");
+        practicedBadge->setObjectName("interviewPrepPracticedBadge");
+        pageHeaderLayout->addWidget(practicedBadge, 0, Qt::AlignVCenter);
         auto *headerPractice = Theme::button("Practice Mock Interview", "primary");
         headerPractice->setObjectName("startMockInterviewHeader");
         pageHeaderLayout->addWidget(headerPractice);
@@ -1577,9 +1806,10 @@ public:
         auto *practiceLayout = new QVBoxLayout(practiceCard);
         practiceLayout->setContentsMargins(12, 10, 12, 10);
         practiceLayout->setSpacing(6);
-        practiceLayout->addWidget(Theme::label("Mock Interview Practice", "h3"));
+        practiceLayout->addWidget(Theme::label("Timed Mock Practice", "h3"));
         practiceLayout->addWidget(Theme::label(
-            "Try a question from the selected company and draft your response.", "muted", nullptr, true));
+            "Launch a timed STAR / technical drill from the selected company tab. Drafts save automatically.",
+            "muted", nullptr, true));
         auto *practiceButton = Theme::button("Start Practice", "primary");
         practiceButton->setObjectName("startMockInterview");
         connect(practiceButton, &QPushButton::clicked, this, [this]() { startMockPractice(); });
@@ -1600,18 +1830,54 @@ public:
         resources->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
         auto *resourceLayout = Theme::vbox(resources, 16, 10);
         resourceLayout->addWidget(Theme::sectionHead("Company Preparation",
-            "Browse practice questions by target company and interview stage."));
+            "Filter by stage or keyword, and open timed practice on any prompt."));
+
+        auto *filterBar = new QHBoxLayout;
+        filterBar->setSpacing(8);
+        searchFilter = new QLineEdit;
+        searchFilter->setObjectName("interviewPrepSearchFilter");
+        searchFilter->setPlaceholderText("Search questions or topics...");
+        searchFilter->setClearButtonEnabled(true);
+        filterBar->addWidget(searchFilter, 1);
+
+        auto *catGroup = new QButtonGroup(this);
+        catGroup->setExclusive(true);
+        for (const QString &cat : QStringList{ "All", "Aptitude", "Technical", "HR", "FAQ" }) {
+            auto *btn = Theme::button(cat, "soft");
+            btn->setCheckable(true);
+            btn->setChecked(cat == QStringLiteral("All"));
+            btn->setMinimumHeight(32);
+            catGroup->addButton(btn);
+            filterBar->addWidget(btn);
+            connect(btn, &QPushButton::clicked, this, [this, cat]() {
+                activeCategory = cat;
+                applyQuestionFilters();
+            });
+        }
+        resourceLayout->addLayout(filterBar);
+        connect(searchFilter, &QLineEdit::textChanged, this, [this]() { applyQuestionFilters(); });
+
         companyTabs = new QTabWidget;
         companyTabs->setObjectName("interviewPrepCompanyTabs");
         companyTabs->setUsesScrollButtons(true);
-        const QStringList companies = { "TCS", "Infosys", "Accenture", "Wipro", "Capgemini" };
-        for (const QString &company : companies) {
+        QStringList companies = { "TCS", "Infosys", "Accenture", "Wipro", "Capgemini" };
+        for (const QString &applied : activeCompanies) {
+            bool known = false;
+            for (const QString &c : companies)
+                if (matchesCompany(applied, c)) { known = true; break; }
+            if (!known && !applied.trimmed().isEmpty()) companies.append(applied.trimmed());
+        }
+        int firstActiveIndex = -1;
+        for (int idx = 0; idx < companies.size(); ++idx) {
+            const QString &company = companies[idx];
             bool active = false;
             for (const QString &applied : activeCompanies)
                 active |= matchesCompany(applied, company);
-            companyTabs->addTab(buildCompanyTab(company, active),
+            if (active && firstActiveIndex < 0) firstActiveIndex = idx;
+            companyTabs->addTab(buildCompanyTab(company, active, idx),
                                 company + (active ? QStringLiteral(" · Active") : QString()));
         }
+        if (firstActiveIndex >= 0) companyTabs->setCurrentIndex(firstActiveIndex);
         resourceLayout->addWidget(companyTabs);
         connect(headerPractice, &QPushButton::clicked, this,
                 [this]() { startMockPractice(); });
@@ -1621,6 +1887,7 @@ public:
         lay->addWidget(workspace);
         lay->addStretch();
         updateProgress(saved);
+        updatePracticedSummary();
         pageHeaderLayout->setDirection(width() < 720
             ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
         workspaceLayout->setDirection(width() < 980

@@ -847,20 +847,101 @@ QScrollArea#studentPortalPage QPushButton[kind="link"]:hover,
 QWidget[studentPortal="true"] QPushButton[kind="link"]:hover { color:#99F6E4; }
 
 QWidget[studentPortal="true"] QFrame#surfaceCard,
-QWidget[studentPortal="true"] QFrame#softCard {
+QWidget[studentPortal="true"] QFrame#softCard,
+QWidget[studentPortal="true"] QFrame#resumeScoreCard,
+QWidget[studentPortal="true"] QFrame#resumeWorkspacePanel,
+QWidget[studentPortal="true"] QFrame#resumePreviewPanel {
     background:rgba(13, 23, 38, 178);
     border:1px solid rgba(255, 255, 255, 28);
     border-radius:14px;
 }
 QWidget[studentPortal="true"] QFrame#resumeNavigationPanel,
 QWidget[studentPortal="true"] QWidget#resumeNavigationPanel {
-    background:rgba(13, 23, 38, 185);
+    background:rgba(10, 18, 32, 200);
+    border-right:1px solid rgba(255, 255, 255, 24);
+    border-top-left-radius:14px; border-bottom-left-radius:14px;
+}
+QWidget[studentPortal="true"] QWidget#resumeEditorPanel {
+    background:transparent;
+}
+QWidget[studentPortal="true"] QListWidget#resumeSectionNav {
+    background:transparent; border:none;
+}
+QWidget[studentPortal="true"] QListWidget#resumeSectionNav::item {
+    color:#94A3B8; border:1px solid transparent; border-radius:9px;
+}
+QWidget[studentPortal="true"] QListWidget#resumeSectionNav::item:hover {
+    background:rgba(255, 255, 255, 14); color:#F8FAFC;
+}
+QWidget[studentPortal="true"] QListWidget#resumeSectionNav::item:selected {
+    background:rgba(16, 185, 129, 30); color:#5EEAD4;
+    border:1px solid rgba(45, 212, 191, 88);
+}
+QWidget[studentPortal="true"] QFrame#resumeWorkspaceDivider {
+    background:rgba(255, 255, 255, 22);
+}
+QWidget[studentPortal="true"] QFrame#resumePreviewCanvas {
+    background:rgba(7, 13, 22, 220);
+    border:1px solid rgba(255, 255, 255, 26);
+    border-radius:12px;
+}
+QWidget[studentPortal="true"] QFrame#interviewPrepReadinessCard,
+QWidget[studentPortal="true"] QFrame#interviewPrepResourcesCard {
+    background:rgba(13, 23, 38, 182);
+    border:1px solid rgba(255, 255, 255, 28);
+    border-radius:16px;
+}
+QWidget[studentPortal="true"] QFrame#interviewPrepProgressPanel,
+QWidget[studentPortal="true"] QFrame#interviewPrepPracticeCard {
+    background:rgba(7, 13, 22, 185);
     border:1px solid rgba(255, 255, 255, 24);
     border-radius:12px;
 }
-QWidget[studentPortal="true"] QFrame#resumePreviewCanvas {
-    background:rgba(11, 20, 38, 220);
+QWidget[studentPortal="true"] QFrame#interviewPrepChecklistRow {
+    background:rgba(7, 13, 22, 175);
+    border:1px solid rgba(255, 255, 255, 24);
+    border-radius:10px;
+}
+QWidget[studentPortal="true"] QFrame#interviewPrepChecklistRow[done="true"] {
+    background:rgba(16, 185, 129, 26);
+    border-color:rgba(45, 212, 191, 90);
+}
+QWidget[studentPortal="true"] QLabel#interviewPrepCheckState[done="true"] {
+    color:#5EEAD4; font-weight:750;
+}
+QWidget[studentPortal="true"] QFrame#interviewPrepAccordion {
+    background:rgba(7, 13, 22, 170);
+    border:1px solid rgba(255, 255, 255, 24);
+    border-radius:11px;
+}
+QWidget[studentPortal="true"] QToolButton#interviewPrepAccordionHeader {
+    background:rgba(13, 23, 38, 200); color:#F8FAFC;
+    border:none; border-radius:10px; padding:10px 12px;
+    font-size:12px; font-weight:750;
+}
+QWidget[studentPortal="true"] QToolButton#interviewPrepAccordionHeader:hover {
+    background:rgba(19, 36, 62, 220); color:#5EEAD4;
+}
+QWidget[studentPortal="true"] QFrame#interviewPrepQuestionRow {
+    background:transparent;
+    border-bottom:1px solid rgba(255, 255, 255, 18);
+}
+QWidget[studentPortal="true"] QTabWidget#interviewPrepCompanyTabs QTabBar::tab {
+    background:rgba(7, 13, 22, 190); color:#94A3B8;
     border:1px solid rgba(255, 255, 255, 26);
+    border-radius:9px; padding:7px 12px; margin:2px 6px 8px 0;
+}
+QWidget[studentPortal="true"] QTabWidget#interviewPrepCompanyTabs QTabBar::tab:selected {
+    background:rgba(16, 185, 129, 32); color:#5EEAD4;
+    border-color:rgba(45, 212, 191, 95);
+}
+QWidget[studentPortal="true"] QTabWidget#interviewPrepCompanyTabs QTabBar::tab:hover {
+    border-color:#2DD4BF; color:#F8FAFC;
+}
+QWidget[studentPortal="true"] QTableWidget {
+    background:rgba(7, 13, 22, 165); color:#F1F5F9;
+    border:1px solid rgba(255, 255, 255, 24); border-radius:12px;
+    gridline-color:rgba(255, 255, 255, 14);
 }
 QWidget[studentPortal="true"] QLineEdit,
 QWidget[studentPortal="true"] QComboBox,
@@ -1971,6 +2052,14 @@ public:
         items.append(widget);
         dirty = true;
         reflow();
+    }
+
+    void clear() {
+        while (QLayoutItem *item = grid->takeAt(0)) delete item;
+        for (QWidget *w : std::as_const(items)) w->deleteLater();
+        items.clear();
+        columnCount = 0;
+        dirty = true;
     }
 
 protected:

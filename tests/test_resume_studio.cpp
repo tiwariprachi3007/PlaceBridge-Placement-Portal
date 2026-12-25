@@ -318,6 +318,21 @@ private slots:
         QCOMPARE(page.findChild<QTextEdit *>("resumeSkills")->toPlainText(), student.getSkills());
         QCOMPARE(page.findChild<QListWidget *>("educationList")->count(), 1);
         QVERIFY(page.findChild<QLabel *>("resumeStatus")->text().contains("Profile details imported"));
+
+        QByteArray pdfBytes;
+        ResumeData exportData;
+        exportData.fullName = student.getName();
+        exportData.email = student.getEmail();
+        QCOMPARE(ResumePdfExporter::exportBytes(&pdfBytes, exportData), QString());
+        QVERIFY(pdfBytes.startsWith("%PDF-"));
+
+        auto *saveToVault = page.findChild<QPushButton *>("saveResumeToVault");
+        QVERIFY(saveToVault);
+        saveToVault->click();
+        const auto docs = store.studentDocuments(student.getEmail());
+        QCOMPARE(docs.size(), 1);
+        QCOMPARE(docs.first().category, QString("Resume"));
+        QVERIFY(docs.first().content.startsWith("%PDF-"));
     }
 };
 

@@ -4,6 +4,7 @@
 #include "resume_data.h"
 
 #include <algorithm>
+#include <QBuffer>
 #include <QFile>
 #include <QFileInfo>
 #include <QPageLayout>
@@ -298,7 +299,33 @@ public:
 };
 
 class ResumePdfExporter {
+    static void renderToDevice(QPdfWriter *pdf, const ResumeData &resume) {
+        pdf->setPageSize(QPageSize(QPageSize::A4));
+        pdf->setPageMargins(QMarginsF(16, 16, 16, 16), QPageLayout::Millimeter);
+        QTextDocument document;
+        document.setDocumentMargin(0);
+        document.setDefaultFont(QFont("Arial", 10));
+        document.setHtml(ResumeDocumentRenderer::html(resume));
+        document.print(pdf);
+    }
+
 public:
+    static QString exportBytes(QByteArray *out, const ResumeData &resume) {
+        if (!out) return "PDF output buffer is unavailable.";
+        out->clear();
+        QBuffer buffer(out);
+        if (!buffer.open(QIODevice::WriteOnly))
+            return "Could not initialize PDF memory buffer.";
+        {
+            QPdfWriter pdf(&buffer);
+            renderToDevice(&pdf, resume);
+        }
+        buffer.close();
+        if (!out->startsWith("%PDF-"))
+            return "The generated resume bytes do not form a valid PDF.";
+        return {};
+    }
+
     static QString exportFile(const QString &path, const ResumeData &resume) {
         if (path.trimmed().isEmpty()) return "Choose a PDF file path.";
         QSaveFile output(path);
@@ -306,13 +333,7 @@ public:
             return QString("Could not create the PDF: %1").arg(output.errorString());
         {
             QPdfWriter pdf(&output);
-            pdf.setPageSize(QPageSize(QPageSize::A4));
-            pdf.setPageMargins(QMarginsF(16, 16, 16, 16), QPageLayout::Millimeter);
-            QTextDocument document;
-            document.setDocumentMargin(0);
-            document.setDefaultFont(QFont("Arial", 10));
-            document.setHtml(ResumeDocumentRenderer::html(resume));
-            document.print(&pdf);
+            renderToDevice(&pdf, resume);
         }
         if (!output.commit())
             return QString("Could not finish writing the PDF: %1").arg(output.errorString());

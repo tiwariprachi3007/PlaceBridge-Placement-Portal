@@ -369,6 +369,9 @@ class ResumeStudioPage : public Theme::Page {
     QLabel *scoreLabel = nullptr;
     QLabel *scoreHint = nullptr;
     QProgressBar *scoreBar = nullptr;
+    QWidget *scoreMissingRow = nullptr;
+    QBoxLayout *scoreMissingLayout = nullptr;
+    QPushButton *saveToVaultButton = nullptr;
     QVector<QProgressBar *> sectionProgressBars;
     QVector<QLabel *> sectionProgressValues;
     QVector<QLabel *> sectionProgressIcons;
@@ -408,8 +411,8 @@ public:
 
 protected:
     void resizeEvent(QResizeEvent *event) override {
+        updateResponsiveLayout(event->size().width());
         Theme::Page::resizeEvent(event);
-        updateResponsiveLayout();
     }
 
 private:
@@ -471,23 +474,33 @@ private:
         actionLayout->setSpacing(8);
         auto *importButton = Theme::button("Import from Profile", "soft");
         importButton->setObjectName("importResumeProfile");
-        importButton->setMinimumSize(142, 44);
+        importButton->setMinimumSize(0, 44);
         auto *saveButton = Theme::button("Save resume", "primary");
         saveButton->setObjectName("saveResume");
-        saveButton->setMinimumSize(126, 44);
+        saveButton->setMinimumSize(0, 44);
         saveButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         auto *pdfButton = Theme::button("Export to PDF", "soft");
         pdfButton->setObjectName("exportResumePdf");
-        pdfButton->setMinimumSize(126, 44);
+        pdfButton->setMinimumSize(0, 44);
         pdfButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        saveToVaultButton = Theme::button("Save to Vault", "soft");
+        saveToVaultButton->setObjectName("saveResumeToVault");
+        saveToVaultButton->setMinimumSize(0, 44);
+        saveToVaultButton->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        saveToVaultButton->setEnabled(ctx.store != nullptr && !studentEmail.isEmpty());
+        saveToVaultButton->setToolTip("Export your current resume PDF directly into Document Vault for Quick Apply.");
         actionLayout->addWidget(importButton, 1);
         actionLayout->addWidget(saveButton, 1);
+        actionLayout->addWidget(saveToVaultButton, 1);
         actionLayout->addWidget(pdfButton, 1);
         headerLayout->addWidget(actions);
         lay->addWidget(header);
 
-        // Resume strength: the score and the single most useful next step, so the
-        // student can see what a recruiter would find missing.
+        // Resume strength: the score and actionable quick-jump pills, so the
+        // student can see what a recruiter would find missing and fix it in one click.
+        auto *scoreCard = Theme::card();
+        scoreCard->setObjectName("resumeScoreCard");
+        auto *scoreCardLayout = Theme::vbox(scoreCard, 16, 10);
         auto *scoreRow = new QWidget;
         auto *scoreLayout = new QHBoxLayout(scoreRow);
         scoreLayout->setContentsMargins(0, 0, 0, 0);
@@ -504,9 +517,16 @@ private:
         scoreLayout->addLayout(scoreText, 1);
         scoreBar = Theme::bar(0, "forest");
         scoreBar->setObjectName("resumeScoreBar");
-        scoreBar->setFixedWidth(150);
+        scoreBar->setFixedWidth(160);
         scoreLayout->addWidget(scoreBar, 0, Qt::AlignVCenter);
-        lay->addWidget(scoreRow);
+        scoreCardLayout->addWidget(scoreRow);
+
+        scoreMissingRow = new QWidget;
+        scoreMissingLayout = new QBoxLayout(QBoxLayout::LeftToRight, scoreMissingRow);
+        scoreMissingLayout->setContentsMargins(0, 0, 0, 0);
+        scoreMissingLayout->setSpacing(6);
+        scoreCardLayout->addWidget(scoreMissingRow);
+        lay->addWidget(scoreCard);
 
         statusLabel = Theme::label("Changes are saved on this device only when you choose Save resume.",
                                    "muted", nullptr, true);
@@ -515,6 +535,7 @@ private:
         lay->addWidget(statusLabel);
         connect(importButton, &QPushButton::clicked, this, [this]() { importFromProfile(); });
         connect(saveButton, &QPushButton::clicked, this, [this]() { saveResume(); });
+        connect(saveToVaultButton, &QPushButton::clicked, this, [this]() { saveToVault(); });
         connect(pdfButton, &QPushButton::clicked, this, [this]() { exportPdf(); });
 
         workspacePanel = Theme::card();
@@ -805,9 +826,9 @@ private:
         previewPageCount->setText(QString("Page %1 of %2").arg(page).arg(pageTotal));
     }
 
-    void updateResponsiveLayout() {
+    void updateResponsiveLayout(int widthHint = -1) {
         if (!workspaceSplitter) return;
-        const int pageWidth = width();
+        const int pageWidth = widthHint > 0 ? widthHint : width();
         const LayoutMode nextMode = pageWidth >= 1080 ? LayoutMode::Wide
                                   : pageWidth >= 900 ? LayoutMode::Compact
                                                      : LayoutMode::Stacked;
@@ -819,10 +840,16 @@ private:
         compactNavigationRow->setVisible(nextMode != LayoutMode::Wide);
         workspaceSplitter->setOrientation(nextMode == LayoutMode::Stacked
                                           ? Qt::Vertical : Qt::Horizontal);
-        headerLayout->setDirection(pageWidth < 980 ? QBoxLayout::TopToBottom
+        headerLayout->setDirection(pageWidth < 1160 ? QBoxLayout::TopToBottom
+                                                    : QBoxLayout::LeftToRight);
+        actionLayout->setDirection(pageWidth < 920 ? QBoxLayout::TopToBottom
                                                    : QBoxLayout::LeftToRight);
-        actionLayout->setDirection(pageWidth < 520 ? QBoxLayout::TopToBottom
-                                                   : QBoxLayout::LeftToRight);
+        if (scoreMissingLayout)
+            scoreMissingLayout->setDirection(pageWidth < 900 ? QBoxLayout::TopToBottom
+                                                             : QBoxLayout::LeftToRight);
+
+        if (lay) lay->invalidate();
+        if (body) body->updateGeometry();
 
         if (!modeChanged) return;
         const int splitterWidth = qMax(320, workspaceSplitter->width());
@@ -888,6 +915,9 @@ private:
         layout->addWidget(textField("Professional summary", objectiveEdit,
             "Summarize your strengths, experience and career direction in a few clear sentences.",
             "resumeObjective", 164));
+        layout->addWidget(Theme::label(
+            "ATS Tip: Lead with your target role, strongest core skills (e.g., C++, Python, SQL), and one measurable impact.",
+            "muted", nullptr, true));
         connect(objectiveEdit, &QTextEdit::textChanged, this, [this]() { markChanged(); });
         layout->addStretch(1);
         return scrollableSection(content);
@@ -900,6 +930,9 @@ private:
         layout->addWidget(textField("Technical skills", skillsEdit,
             "Programming languages, tools and technologies. Separate items with commas or use one line per skill.",
             "resumeSkills", 148));
+        layout->addWidget(Theme::label(
+            "ATS Tip: Group skills by Languages, Frameworks, and Databases/Tools so recruiters scan matches quickly.",
+            "muted", nullptr, true));
         connect(skillsEdit, &QTextEdit::textChanged, this, [this]() { markChanged(); });
         layout->addStretch(1);
         return scrollableSection(content);
@@ -1058,6 +1091,17 @@ private:
         QTimer::singleShot(0, this, [this]() { updatePreviewPageCount(); });
     }
 
+    static int sectionForAdvice(const QString &advice) {
+        const QString lower = advice.toLower();
+        if (lower.contains("summary")) return 1;
+        if (lower.contains("education") || lower.contains("degree")) return 2;
+        if (lower.contains("skill")) return 3;
+        if (lower.contains("project")) return 4;
+        if (lower.contains("internship") || lower.contains("certification")) return 5;
+        if (lower.contains("achievement") || lower.contains("activity")) return 7;
+        return 0;
+    }
+
     void refreshScore() {
         if (!scoreLabel || !scoreBar || !scoreHint) return;
         const ResumeScore score = ResumeScorer::evaluate(data);
@@ -1068,6 +1112,28 @@ private:
                                      : score.percent >= 50 ? "amber" : "danger");
         scoreBar->style()->unpolish(scoreBar);
         scoreBar->style()->polish(scoreBar);
+
+        if (scoreMissingLayout && scoreMissingRow) {
+            while (QLayoutItem *child = scoreMissingLayout->takeAt(0)) {
+                if (child->widget()) child->widget()->deleteLater();
+                delete child;
+            }
+            const int maxPills = qMin(3, score.missing.size());
+            for (int i = 0; i < maxPills; ++i) {
+                const QString advice = score.missing[i];
+                const int targetSection = sectionForAdvice(advice);
+                auto *jumpBtn = Theme::button(advice + QStringLiteral(" →"), "link");
+                jumpBtn->setMinimumHeight(24);
+                jumpBtn->setToolTip("Jump to this resume section");
+                connect(jumpBtn, &QPushButton::clicked, this, [this, targetSection]() {
+                    showSection(targetSection);
+                });
+                scoreMissingLayout->addWidget(jumpBtn, 0, Qt::AlignLeft);
+            }
+            if (maxPills > 0) scoreMissingLayout->addStretch(1);
+            scoreMissingRow->setVisible(maxPills > 0);
+        }
+
         if (score.missing.isEmpty()) {
             scoreHint->setText("Every section a campus recruiter looks for is filled in.");
             scoreBar->setToolTip("Nothing left to add.");
@@ -1144,6 +1210,30 @@ private:
             return;
         }
         setStatus("PDF exported: " + path, false);
+    }
+
+    void saveToVault() {
+        if (!ctx.store || studentEmail.isEmpty()) {
+            setStatus("Sign in as a student to save your resume to Document Vault.", true);
+            return;
+        }
+        collectScalarFields();
+        QByteArray pdfBytes;
+        const QString error = ResumePdfExporter::exportBytes(&pdfBytes, data);
+        if (!error.isEmpty()) {
+            setStatus(error, true);
+            return;
+        }
+        QString baseName = data.fullName.trimmed();
+        baseName.replace(QRegularExpression("[^A-Za-z0-9_-]+"), "_");
+        if (baseName.isEmpty()) baseName = QStringLiteral("PlaceBridge");
+        const QString fileName = baseName + QStringLiteral("_Resume_") + data.templateName + QStringLiteral(".pdf");
+        if (!ctx.store->addStudentDocument(studentEmail, fileName, pdfBytes, QStringLiteral("Resume"))) {
+            setStatus("Could not save resume PDF to Document Vault.", true);
+            return;
+        }
+        setStatus(QString("Saved %1 to Document Vault.").arg(fileName), false);
+        Theme::toast(this, "Resume saved to Document Vault");
     }
 };
 
